@@ -12,6 +12,7 @@ import type { ScopeKanaalConfig } from './klantcontact-scope-kanalen.ts';
 import type { ApiResponse } from '../../../universal/helpers/api.ts';
 import type { AuthProfileAndToken } from '../../auth/auth-types.ts';
 import type { NotifyConfig } from '../notifynl/notifynl-client.ts';
+import type { Sjablonen } from '../notifynl/notifynl-sjablonen.ts';
 import type { OpenZaakConfig } from '../openzaak/openzaak-service-config.ts';
 
 // Zet een zaakidentificatie om naar de `referentie` van een digitaal adres in OpenKlant.
@@ -27,9 +28,9 @@ export type GemeenteKlantcontactConfig = {
   openKlant?: { url?: string; token?: string };
   // Nodig voor `zaakIsVanGebruiker`. Zonder Open Zaak weigert de controle altijd (fail closed).
   openZaak?: OpenZaakConfig;
-  // Voor de bevestigingsmail bij een zaak- of themavoorkeur (story #79). Zonder deze instelling wordt er
-  // geen mail verstuurd, ook niet als het gekozen kanaal Email is.
-  notifyNl?: NotifyConfig;
+  // Voor de bevestigingsmail bij een zaakvoorkeur (story #79), met per gebeurtenis een eigen sjabloon (story #82).
+  // Zonder deze instelling wordt er geen mail verstuurd, ook niet als het gekozen kanaal Email is.
+  notifyNl?: NotifyConfig & { sjablonen: Sjablonen };
   zaakVoorkeur: {
     referentie: ZaakReferentieStrategy;
     kanalen: ZaakKanaal[];

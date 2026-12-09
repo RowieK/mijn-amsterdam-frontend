@@ -34,5 +34,8 @@ export const klantcontactBackend = createKlantcontactBackend(
 // Zonder notifyNl-configuratie (bijv. lokaal zonder sleutel) wordt er geen bevestigingsmail verstuurd;
 // setZaakKanaalVoorkeur slaat het versturen dan over (zie klantcontact-communicatievoorkeuren.ts).
 export const notifyClient = klantcontactConfig.notifyNl
-  ? createNotifyNlClient(klantcontactConfig.notifyNl)
+  ? createNotifyNlClient(
+      klantcontactConfig.notifyNl,
+      klantcontactConfig.notifyNl.sjablonen
+    )
   : undefined;

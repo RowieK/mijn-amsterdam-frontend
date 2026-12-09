@@ -13,10 +13,15 @@ import {
 import type { ContactgegevenSource } from './klantcontact-profieldienst-types.ts';
 import type { NotifyClient } from '../notifynl/notifynl-client.ts';
 import { getAuthProfileAndToken } from '../../../testing/utils.ts';
+import { logger } from '../../logging.ts';
 import {
   apiErrorResult,
   apiSuccessResult,
 } from '../../../universal/helpers/api.ts';
+
+vi.mock('../../logging.ts', () => ({
+  logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+}));
 
 const ZAAK = 'Z-24-2238078';
 const NIEUWE_WAARDE = 'nieuw@example.org';
@@ -508,10 +513,13 @@ describe('setZaakKanaalVoorkeur', () => {
     );
 
     expect(notifyClient.verstuurEmail).toHaveBeenCalledTimes(1);
-    expect(notifyClient.verstuurEmail).toHaveBeenCalledWith({
-      emailAdres: NIEUWE_WAARDE,
-      personalisation: { zaak: ZAAK },
-    });
+    expect(notifyClient.verstuurEmail).toHaveBeenCalledWith(
+      'zaakvoorkeurEmail',
+      {
+        emailAdres: NIEUWE_WAARDE,
+        personalisation: { zaak: ZAAK },
+      }
+    );
   });
 
   test('stuurt geen mail als het kanaal Telefoonnummer is', async () => {
@@ -544,6 +552,30 @@ describe('setZaakKanaalVoorkeur', () => {
     );
 
     expect(result.status).toBe('OK');
+  });
+
+  test('logt een duidelijke fout als de bevestigingsmail mislukt, zonder het e-mailadres', async () => {
+    vi.mocked(logger.error).mockClear();
+    const backend = getBackend();
+    const notifyClient = getNotifyClient({
+      verstuurEmail: vi
+        .fn()
+        .mockRejectedValue(new Error('Sjabloon zaakvoorkeurEmail ontbreekt')),
+    });
+
+    await setZaakKanaalVoorkeur(
+      authProfileAndToken,
+      backend,
+      config,
+      payload,
+      notifyClient
+    );
+
+    const logged = JSON.stringify(vi.mocked(logger.error).mock.calls);
+
+    expect(logger.error).toHaveBeenCalledTimes(1);
+    expect(logged).toContain('zaakvoorkeurEmail');
+    expect(logged).not.toContain(NIEUWE_WAARDE);
   });
 
   test('slaat de bevestigingsmail over zonder notifyClient', async () => {

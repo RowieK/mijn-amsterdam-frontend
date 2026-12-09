@@ -4,6 +4,7 @@
 import axios from 'axios';
 import { SignJWT } from 'jose';
 
+import { SJABLONEN, type SjabloonNaam, type Sjablonen } from './notifynl-sjablonen.ts';
 import { joinApiUrl } from '../../helpers/zgw-api-helpers.ts';
 
 export type NotifyApiKey = {
@@ -46,8 +47,10 @@ export async function maakNotifyJwt(apiKey: string): Promise<string> {
 export type NotifyConfig = {
   baseUrl: string;
   apiKey: string;
-  templateId: string;
 };
+
+// Eén verzending: de verbinding plus het sjabloon voor de gebeurtenis die is gebeurd.
+export type VerstuurConfig = NotifyConfig & { templateId: string };
 
 export type EmailBericht = {
   emailAdres: string;
@@ -86,7 +89,7 @@ export class NotifyVerzendFout extends Error {
 }
 
 async function verstuurEmailEenmalig(
-  { baseUrl, apiKey, templateId }: NotifyConfig,
+  { baseUrl, apiKey, templateId }: VerstuurConfig,
   { emailAdres, personalisation }: EmailBericht
 ): Promise<{ id: string }> {
   const jwt = await maakNotifyJwt(apiKey);
@@ -140,7 +143,7 @@ export type VerstuurEmailOpties = {
 
 // Probeert bij een tijdelijke storing opnieuw, met een maximum aantal pogingen (story #79, AC3).
 export async function verstuurEmail(
-  config: NotifyConfig,
+  config: VerstuurConfig,
   bericht: EmailBericht,
   { maxPogingen = 3, wachttijdMs = 250 }: VerstuurEmailOpties = {}
 ): Promise<{ id: string }> {
@@ -180,11 +183,27 @@ export function checkNotifyConfig({
 // Client die de config al vastzet, zodat aanroepers (bijvoorbeeld setZaakKanaalVoorkeur) geen config hoeven
 // door te geven of te kennen. Injecteerbaar voor tests via de NotifyClient-type.
 export type NotifyClient = {
-  verstuurEmail: (bericht: EmailBericht) => Promise<{ id: string }>;
+  verstuurEmail: (
+    sjabloon: SjabloonNaam,
+    bericht: EmailBericht
+  ) => Promise<{ id: string }>;
 };
 
-export function createNotifyNlClient(config: NotifyConfig): NotifyClient {
+export function createNotifyNlClient(
+  config: NotifyConfig,
+  sjablonen: Sjablonen
+): NotifyClient {
   return {
-    verstuurEmail: (bericht) => verstuurEmail(config, bericht),
+    verstuurEmail: (sjabloon, bericht) => {
+      const templateId = sjablonen[sjabloon];
+
+      if (!templateId) {
+        throw new Error(
+          `Sjabloon ${sjabloon}: ${SJABLONEN[sjabloon].envNaam} ontbreekt of is ongeldig`
+        );
+      }
+
+      return verstuurEmail({ ...config, templateId }, bericht);
+    },
   };
 }

@@ -1,3 +1,4 @@
+import { logger } from '../../logging.ts';
 import type {
   GemeenteKlantcontactConfig,
   KlantcontactBackend,
@@ -344,13 +345,15 @@ export async function setZaakKanaalVoorkeur(
   // Een mislukte bevestigingsmail mag de zojuist opgeslagen voorkeur niet ongedaan maken: die staat al goed.
   if (kanaal === ContactgegevenTypes.Email && notifyClient) {
     try {
-      await notifyClient.verstuurEmail({
+      await notifyClient.verstuurEmail('zaakvoorkeurEmail', {
         emailAdres: value,
         personalisation: { zaak: zaakIdentificatie },
       });
-    } catch {
-      // Bewust geslikt (zie opmerking hierboven). De afzonderlijke retry-met-maximum uit de AC van
-      // #79 hoort in verstuurEmail/de NotifyNL-client zelf, dit is alleen de aanroep.
+    } catch (fout) {
+      // Geen e-mailadres in de log: de melding noemt alleen het sjabloon en de foutmelding van de client.
+      logger.error(
+        `Bevestigingsmail (sjabloon zaakvoorkeurEmail) versturen mislukt: ${fout instanceof Error ? fout.message : 'onbekende fout'}`
+      );
     }
   }
 

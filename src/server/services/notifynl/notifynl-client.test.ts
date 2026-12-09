@@ -1,7 +1,7 @@
 import { remoteApiHost } from '../../../testing/setup.ts';
 import { remoteApi } from '../../../testing/utils.ts';
 import {
-  type NotifyConfig,
+  type VerstuurConfig,
   NotifyVerzendFout,
   verstuurEmail,
 } from './notifynl-client.ts';
@@ -12,7 +12,7 @@ const SECRET = '3d844edf-8d35-48ac-975b-e847b4f122b0';
 const API_KEY = `demo-key-${SERVICE_ID}-${SECRET}`;
 const PAD = '/v2/notifications/email';
 
-const config: NotifyConfig = {
+const config: VerstuurConfig = {
   baseUrl: remoteApiHost,
   apiKey: API_KEY,
   templateId: 'template-1',

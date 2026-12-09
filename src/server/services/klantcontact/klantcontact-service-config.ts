@@ -2,6 +2,8 @@ import type { GemeenteKlantcontactConfig } from './klantcontact-backend-types.ts
 import { zaakIdentificatieAlsReferentie } from './klantcontact-helpers.ts';
 import { isEnabled } from '../../config/azure-appconfiguration.ts';
 import { getFromEnv } from '../../helpers/env.ts';
+import { logger } from '../../logging.ts';
+import { leesSjablonen } from '../notifynl/notifynl-sjablonen.ts';
 import { getOpenZaakConfig } from '../openzaak/openzaak-service-config.ts';
 
 export const featureToggle = {
@@ -51,15 +53,24 @@ export const salesforceDataRequestConfig = {
   },
 };
 
-// Alleen gezet als alle drie de variabelen aanwezig zijn: zonder sjabloon-id of sleutel versturen we
-// geen bevestigingsmail (story #79), in plaats van met een kapotte config te proberen.
+// Zonder sleutel versturen we geen mail (story #79). Met sleutel melden we bij het opstarten welke
+// sjablonen ontbreken of ongeldig zijn (story #82); die gebeurtenissen kunnen dan geen mail versturen.
 function getNotifyNlConfig() {
   const apiKey = getFromEnv('BFF_NOTIFYNL_API_KEY', false);
-  const templateId = getFromEnv('BFF_NOTIFYNL_TEMPLATE_ID', false);
+
+  if (!apiKey) {
+    return undefined;
+  }
+
   const baseUrl =
     getFromEnv('BFF_NOTIFYNL_BASE_URL', false) || 'https://api.notifynl.nl';
+  const { sjablonen, problemen } = leesSjablonen(process.env);
 
-  return apiKey && templateId ? { baseUrl, apiKey, templateId } : undefined;
+  for (const probleem of problemen) {
+    logger.error(`NotifyNL: ${probleem}`);
+  }
+
+  return { baseUrl, apiKey, sjablonen };
 }
 
 export function getAmsterdamKlantcontactConfig(): GemeenteKlantcontactConfig {
