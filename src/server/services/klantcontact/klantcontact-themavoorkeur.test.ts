@@ -20,10 +20,16 @@ import {
 import type { ContactgegevenSource } from './klantcontact-profieldienst-types.ts';
 import { featureToggle } from './klantcontact-service-config.ts';
 import { getAuthProfileAndToken } from '../../../testing/utils.ts';
+import { logger } from '../../logging.ts';
+import type { NotifyClient } from '../notifynl/notifynl-client.ts';
 import {
   apiErrorResult,
   apiSuccessResult,
 } from '../../../universal/helpers/api.ts';
+
+vi.mock('../../logging.ts', () => ({
+  logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+}));
 
 vi.mock('../bag/my-locations.ts', () => ({
   fetchMyLocations: vi.fn(async () => apiSuccessResult([])),
@@ -206,6 +212,13 @@ describe('withoutThemaContactgegevens', () => {
     ).toEqual(['standaard', 'zaak']);
   });
 });
+
+function getNotifyClient(overrides: Partial<NotifyClient> = {}) {
+  return {
+    verstuurEmail: vi.fn().mockResolvedValue({ id: 'notify-1' }),
+    ...overrides,
+  } satisfies NotifyClient;
+}
 
 describe('setThemaKanaalVoorkeur', () => {
   const authProfileAndToken = getAuthProfileAndToken();
@@ -394,6 +407,96 @@ describe('setThemaKanaalVoorkeur', () => {
 
     expect(response.status).toBe('ERROR');
   });
+
+  describe('bevestigingsmail', () => {
+    it('stuurt een mail met het sjabloon voor een opgeslagen themavoorkeur naar het gekozen adres', async () => {
+      const notifyClient = getNotifyClient();
+
+      await setThemaKanaalVoorkeur(
+        authProfileAndToken,
+        getBackend(),
+        config,
+        payload,
+        notifyClient
+      );
+
+      expect(notifyClient.verstuurEmail).toHaveBeenCalledTimes(1);
+      expect(notifyClient.verstuurEmail).toHaveBeenCalledWith(
+        'themavoorkeurEmail',
+        {
+          emailAdres: 'nieuw@example.org',
+          personalisation: { thema: 'test-thema-a', kanaal: 'e-mail' },
+        }
+      );
+    });
+
+    it('stuurt geen mail als het aanmaken van de themavoorkeur mislukt', async () => {
+      const notifyClient = getNotifyClient();
+      const backend = getBackend({
+        createContactgegeven: vi
+          .fn()
+          .mockResolvedValue(apiErrorResult('Aanmaken mislukt', null)),
+      });
+
+      const response = await setThemaKanaalVoorkeur(
+        authProfileAndToken,
+        backend,
+        config,
+        payload,
+        notifyClient
+      );
+
+      expect(response.status).toBe('ERROR');
+      expect(notifyClient.verstuurEmail).not.toHaveBeenCalled();
+    });
+
+    it('stuurt geen mail als het verwijderen van de oude themavoorkeur mislukt', async () => {
+      const notifyClient = getNotifyClient();
+      const backend = getBackend({
+        fetchContactgegevens: vi
+          .fn()
+          .mockResolvedValue(apiSuccessResult([standaardAdres, themaAdresA])),
+        deleteContactgegeven: vi
+          .fn()
+          .mockResolvedValue(apiErrorResult('Verwijderen mislukt', null)),
+      });
+
+      const response = await setThemaKanaalVoorkeur(
+        authProfileAndToken,
+        backend,
+        config,
+        payload,
+        notifyClient
+      );
+
+      expect(response.status).toBe('ERROR');
+      expect(notifyClient.verstuurEmail).not.toHaveBeenCalled();
+    });
+
+    it('geeft toch een succesresultaat en logt zonder e-mailadres als de mail mislukt', async () => {
+      vi.mocked(logger.error).mockClear();
+      const notifyClient = getNotifyClient({
+        verstuurEmail: vi
+          .fn()
+          .mockRejectedValue(new Error('NotifyNL ligt eruit')),
+      });
+
+      const response = await setThemaKanaalVoorkeur(
+        authProfileAndToken,
+        getBackend(),
+        config,
+        payload,
+        notifyClient
+      );
+
+      const logged = JSON.stringify(vi.mocked(logger.error).mock.calls);
+
+      expect(response.status).toBe('OK');
+      expect(logger.error).toHaveBeenCalledTimes(1);
+      expect(logged).toContain('themavoorkeurEmail');
+      expect(logged).not.toContain('nieuw@example.org');
+    });
+  });
 });
 
 describe('deleteThemaKanaalVoorkeur', () => {
@@ -494,6 +597,98 @@ describe('deleteThemaKanaalVoorkeur', () => {
     );
 
     expect(response.status).toBe('ERROR');
+  });
+
+  describe('bevestigingsmail', () => {
+    function getBackendMetThemaAdres() {
+      return getBackend({
+        fetchContactgegevens: vi
+          .fn()
+          .mockResolvedValue(
+            apiSuccessResult([standaardAdres, zaakAdres, themaAdresA])
+          ),
+      });
+    }
+
+    it('stuurt een mail met het sjabloon voor een verwijderde themavoorkeur naar het verwijderde adres', async () => {
+      const notifyClient = getNotifyClient();
+
+      await deleteThemaKanaalVoorkeur(
+        authProfileAndToken,
+        getBackendMetThemaAdres(),
+        config,
+        'test-thema-a',
+        notifyClient
+      );
+
+      expect(notifyClient.verstuurEmail).toHaveBeenCalledTimes(1);
+      expect(notifyClient.verstuurEmail).toHaveBeenCalledWith(
+        'themavoorkeurVerwijderdEmail',
+        {
+          emailAdres: 'thema-a@example.org',
+          personalisation: { thema: 'test-thema-a' },
+        }
+      );
+    });
+
+    it('stuurt geen mail als er geen themakeuze was om te verwijderen', async () => {
+      const notifyClient = getNotifyClient();
+
+      await deleteThemaKanaalVoorkeur(
+        authProfileAndToken,
+        getBackend(),
+        config,
+        'test-thema-a',
+        notifyClient
+      );
+
+      expect(notifyClient.verstuurEmail).not.toHaveBeenCalled();
+    });
+
+    it('stuurt geen mail als het verwijderen mislukt', async () => {
+      const notifyClient = getNotifyClient();
+      const backend = {
+        ...getBackendMetThemaAdres(),
+        deleteContactgegeven: vi
+          .fn()
+          .mockResolvedValue(apiErrorResult('Verwijderen mislukt', null)),
+      };
+
+      const response = await deleteThemaKanaalVoorkeur(
+        authProfileAndToken,
+        backend,
+        config,
+        'test-thema-a',
+        notifyClient
+      );
+
+      expect(response.status).toBe('ERROR');
+      expect(notifyClient.verstuurEmail).not.toHaveBeenCalled();
+    });
+
+    it('geeft toch een succesresultaat en logt zonder e-mailadres als de mail mislukt', async () => {
+      vi.mocked(logger.error).mockClear();
+      const notifyClient = getNotifyClient({
+        verstuurEmail: vi
+          .fn()
+          .mockRejectedValue(new Error('NotifyNL ligt eruit')),
+      });
+
+      const response = await deleteThemaKanaalVoorkeur(
+        authProfileAndToken,
+        getBackendMetThemaAdres(),
+        config,
+        'test-thema-a',
+        notifyClient
+      );
+
+      const logged = JSON.stringify(vi.mocked(logger.error).mock.calls);
+
+      expect(response.status).toBe('OK');
+      expect(logger.error).toHaveBeenCalledTimes(1);
+      expect(logged).toContain('themavoorkeurVerwijderdEmail');
+      expect(logged).not.toContain('thema-a@example.org');
+    });
   });
 });
 

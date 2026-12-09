@@ -4,6 +4,7 @@ import type {
 } from './klantcontact-backend-types.ts';
 import {
   deleteZaakKanaalVoorkeur,
+  meldContactgegevenWijziging,
   setZaakKanaalVoorkeur,
 } from './klantcontact-communicatievoorkeuren.ts';
 import {
@@ -765,5 +766,313 @@ describe('deleteZaakKanaalVoorkeur', () => {
       authProfileAndToken,
       'zaakadres'
     );
+  });
+
+  describe('bevestigingsmail', () => {
+    const OUD_ADRES = 'oud@example.org';
+
+    function getBackendMetZaakadres(type: 'Email' | 'Telefoonnummer' = 'Email') {
+      return getBackend({
+        fetchContactgegevens: vi.fn().mockResolvedValue(
+          apiSuccessResult([
+            getContactgegeven({
+              id: 'zaakadres',
+              type,
+              waarde: type === 'Email' ? OUD_ADRES : '0612345678',
+              referentie: ZAAK,
+              isDefault: false,
+            }),
+          ])
+        ),
+      });
+    }
+
+    test('stuurt een mail met het sjabloon voor een verwijderde zaakvoorkeur naar het verwijderde e-mailadres', async () => {
+      const notifyClient = getNotifyClient();
+
+      await deleteZaakKanaalVoorkeur(
+        authProfileAndToken,
+        getBackendMetZaakadres(),
+        config,
+        ZAAK,
+        notifyClient
+      );
+
+      expect(notifyClient.verstuurEmail).toHaveBeenCalledTimes(1);
+      expect(notifyClient.verstuurEmail).toHaveBeenCalledWith(
+        'zaakvoorkeurVerwijderdEmail',
+        { emailAdres: OUD_ADRES, personalisation: { zaak: ZAAK } }
+      );
+    });
+
+    test('stuurt geen mail als de verwijderde voorkeur een telefoonnummer was', async () => {
+      const notifyClient = getNotifyClient();
+
+      await deleteZaakKanaalVoorkeur(
+        authProfileAndToken,
+        getBackendMetZaakadres('Telefoonnummer'),
+        config,
+        ZAAK,
+        notifyClient
+      );
+
+      expect(notifyClient.verstuurEmail).not.toHaveBeenCalled();
+    });
+
+    test('stuurt geen mail als het verwijderen mislukt', async () => {
+      const notifyClient = getNotifyClient();
+      const backend = {
+        ...getBackendMetZaakadres(),
+        deleteContactgegeven: vi
+          .fn()
+          .mockResolvedValue(apiErrorResult('Verwijderen mislukt', null)),
+      };
+
+      const result = await deleteZaakKanaalVoorkeur(
+        authProfileAndToken,
+        backend,
+        config,
+        ZAAK,
+        notifyClient
+      );
+
+      expect(result.status).toBe('ERROR');
+      expect(notifyClient.verstuurEmail).not.toHaveBeenCalled();
+    });
+
+    test('stuurt geen mail als er geen zaakadres is om te verwijderen', async () => {
+      const notifyClient = getNotifyClient();
+
+      await deleteZaakKanaalVoorkeur(
+        authProfileAndToken,
+        getBackend(),
+        config,
+        ZAAK,
+        notifyClient
+      );
+
+      expect(notifyClient.verstuurEmail).not.toHaveBeenCalled();
+    });
+
+    test('geeft toch een succesresultaat en logt zonder e-mailadres als de mail mislukt', async () => {
+      vi.mocked(logger.error).mockClear();
+      const notifyClient = getNotifyClient({
+        verstuurEmail: vi.fn().mockRejectedValue(new Error('NotifyNL ligt eruit')),
+      });
+
+      const result = await deleteZaakKanaalVoorkeur(
+        authProfileAndToken,
+        getBackendMetZaakadres(),
+        config,
+        ZAAK,
+        notifyClient
+      );
+
+      const logged = JSON.stringify(vi.mocked(logger.error).mock.calls);
+
+      expect(result.status).toBe('OK');
+      expect(logger.error).toHaveBeenCalledTimes(1);
+      expect(logged).toContain('zaakvoorkeurVerwijderdEmail');
+      expect(logged).not.toContain(OUD_ADRES);
+    });
+  });
+});
+
+describe('meldContactgegevenWijziging', () => {
+  const authProfileAndToken = getAuthProfileAndToken();
+  const STANDAARD = 'standaard@example.org';
+
+  const standaardAdres = getContactgegeven({
+    id: 'standaard',
+    waarde: STANDAARD,
+  });
+  const nieuwAdres = getContactgegeven({
+    id: 'nieuw',
+    waarde: 'nieuw@example.org',
+    isGeverifieerd: false,
+    isDefault: false,
+  });
+
+  function getBackendMet(...contactgegevens: ContactgegevenSource[]) {
+    return getBackend({
+      fetchContactgegevens: vi
+        .fn()
+        .mockResolvedValue(apiSuccessResult(contactgegevens)),
+    });
+  }
+
+  test('meldt een toegevoegd e-mailadres bij het bestaande geverifieerde adres, niet bij het nieuwe', async () => {
+    const notifyClient = getNotifyClient();
+
+    await meldContactgegevenWijziging(
+      authProfileAndToken,
+      getBackendMet(standaardAdres, nieuwAdres),
+      config,
+      notifyClient,
+      { gebeurtenis: 'toegevoegd', type: 'Email', id: 'nieuw' }
+    );
+
+    expect(notifyClient.verstuurEmail).toHaveBeenCalledTimes(1);
+    expect(notifyClient.verstuurEmail).toHaveBeenCalledWith(
+      'contactgegevenToegevoegdEmail',
+      {
+        emailAdres: STANDAARD,
+        personalisation: { contactgegeven: 'e-mailadres' },
+      }
+    );
+  });
+
+  test('noemt een telefoonnummer een telefoonnummer', async () => {
+    const notifyClient = getNotifyClient();
+
+    await meldContactgegevenWijziging(
+      authProfileAndToken,
+      getBackendMet(
+        standaardAdres,
+        getContactgegeven({ id: 'tel', type: 'Telefoonnummer' })
+      ),
+      config,
+      notifyClient,
+      { gebeurtenis: 'toegevoegd', type: 'Telefoonnummer', id: 'tel' }
+    );
+
+    expect(notifyClient.verstuurEmail).toHaveBeenCalledWith(
+      'contactgegevenToegevoegdEmail',
+      {
+        emailAdres: STANDAARD,
+        personalisation: { contactgegeven: 'telefoonnummer' },
+      }
+    );
+  });
+
+  test('meldt een verwijderd adres bij een ander geverifieerd e-mailadres', async () => {
+    const notifyClient = getNotifyClient();
+
+    await meldContactgegevenWijziging(
+      authProfileAndToken,
+      getBackendMet(standaardAdres),
+      config,
+      notifyClient,
+      { gebeurtenis: 'verwijderd', type: 'Email', id: 'weg' }
+    );
+
+    expect(notifyClient.verstuurEmail).toHaveBeenCalledWith(
+      'contactgegevenVerwijderdEmail',
+      {
+        emailAdres: STANDAARD,
+        personalisation: { contactgegeven: 'e-mailadres' },
+      }
+    );
+  });
+
+  test('kiest het standaardadres en stuurt precies een mail', async () => {
+    const notifyClient = getNotifyClient();
+    const ander = getContactgegeven({
+      id: 'ander',
+      waarde: 'ander@example.org',
+      isDefault: false,
+    });
+
+    await meldContactgegevenWijziging(
+      authProfileAndToken,
+      getBackendMet(ander, standaardAdres, nieuwAdres),
+      config,
+      notifyClient,
+      { gebeurtenis: 'toegevoegd', type: 'Email', id: 'nieuw' }
+    );
+
+    expect(notifyClient.verstuurEmail).toHaveBeenCalledTimes(1);
+    expect(notifyClient.verstuurEmail).toHaveBeenCalledWith(
+      'contactgegevenToegevoegdEmail',
+      expect.objectContaining({ emailAdres: STANDAARD })
+    );
+  });
+
+  test('stuurt niets als er alleen ongeverifieerde of zaakadressen zijn, of het adres zelf', async () => {
+    const notifyClient = getNotifyClient();
+    const zaakAdres = getContactgegeven({
+      id: 'zaak',
+      waarde: 'zaak@example.org',
+      isDefault: false,
+      referentie: ZAAK,
+    });
+
+    await meldContactgegevenWijziging(
+      authProfileAndToken,
+      getBackendMet(nieuwAdres, zaakAdres, standaardAdres),
+      config,
+      notifyClient,
+      { gebeurtenis: 'toegevoegd', type: 'Email', id: 'standaard' }
+    );
+
+    expect(notifyClient.verstuurEmail).not.toHaveBeenCalled();
+  });
+
+  test('stuurt niets voor een ander type contactgegeven', async () => {
+    const notifyClient = getNotifyClient();
+
+    await meldContactgegevenWijziging(
+      authProfileAndToken,
+      getBackendMet(standaardAdres),
+      config,
+      notifyClient,
+      { gebeurtenis: 'toegevoegd', type: 'Berichtenbox', id: 'box' }
+    );
+
+    expect(notifyClient.verstuurEmail).not.toHaveBeenCalled();
+  });
+
+  test('stuurt niets en gooit niet als het ophalen van de contactgegevens mislukt', async () => {
+    const notifyClient = getNotifyClient();
+    const backend = getBackend({
+      fetchContactgegevens: vi
+        .fn()
+        .mockResolvedValue(apiErrorResult('Ophalen mislukt', null)),
+    });
+
+    await meldContactgegevenWijziging(
+      authProfileAndToken,
+      backend,
+      config,
+      notifyClient,
+      { gebeurtenis: 'toegevoegd', type: 'Email', id: 'nieuw' }
+    );
+
+    expect(notifyClient.verstuurEmail).not.toHaveBeenCalled();
+  });
+
+  test('doet niets zonder notifyClient', async () => {
+    const backend = getBackendMet(standaardAdres);
+
+    await meldContactgegevenWijziging(
+      authProfileAndToken,
+      backend,
+      config,
+      undefined,
+      { gebeurtenis: 'toegevoegd', type: 'Email', id: 'nieuw' }
+    );
+
+    expect(backend.fetchContactgegevens).not.toHaveBeenCalled();
+  });
+
+  test('logt zonder e-mailadres als de mail mislukt en gooit niet', async () => {
+    vi.mocked(logger.error).mockClear();
+    const notifyClient = getNotifyClient({
+      verstuurEmail: vi.fn().mockRejectedValue(new Error('NotifyNL ligt eruit')),
+    });
+
+    await meldContactgegevenWijziging(
+      authProfileAndToken,
+      getBackendMet(standaardAdres, nieuwAdres),
+      config,
+      notifyClient,
+      { gebeurtenis: 'toegevoegd', type: 'Email', id: 'nieuw' }
+    );
+
+    const logged = JSON.stringify(vi.mocked(logger.error).mock.calls);
+
+    expect(logger.error).toHaveBeenCalledTimes(1);
+    expect(logged).toContain('contactgegevenToegevoegdEmail');
+    expect(logged).not.toContain(STANDAARD);
   });
 });

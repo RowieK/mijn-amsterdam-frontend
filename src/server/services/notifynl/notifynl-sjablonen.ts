@@ -10,6 +10,26 @@ export const SJABLONEN = {
     kanaal: 'sms',
     envNaam: 'BFF_NOTIFYNL_TEMPLATE_ZAAKVOORKEUR_SMS',
   },
+  zaakvoorkeurVerwijderdEmail: {
+    kanaal: 'email',
+    envNaam: 'BFF_NOTIFYNL_TEMPLATE_ZAAKVOORKEUR_VERWIJDERD_EMAIL',
+  },
+  themavoorkeurEmail: {
+    kanaal: 'email',
+    envNaam: 'BFF_NOTIFYNL_TEMPLATE_THEMAVOORKEUR_EMAIL',
+  },
+  themavoorkeurVerwijderdEmail: {
+    kanaal: 'email',
+    envNaam: 'BFF_NOTIFYNL_TEMPLATE_THEMAVOORKEUR_VERWIJDERD_EMAIL',
+  },
+  contactgegevenToegevoegdEmail: {
+    kanaal: 'email',
+    envNaam: 'BFF_NOTIFYNL_TEMPLATE_CONTACTGEGEVEN_TOEGEVOEGD_EMAIL',
+  },
+  contactgegevenVerwijderdEmail: {
+    kanaal: 'email',
+    envNaam: 'BFF_NOTIFYNL_TEMPLATE_CONTACTGEGEVEN_VERWIJDERD_EMAIL',
+  },
 } as const;
 
 export type SjabloonNaam = keyof typeof SJABLONEN;

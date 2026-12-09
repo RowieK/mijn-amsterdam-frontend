@@ -12,6 +12,7 @@ import {
   deleteThemaKanaalVoorkeur,
   deleteZaakKanaalVoorkeur,
   fetchCommunicatievoorkeuren,
+  meldContactgegevenWijziging,
   setThemaKanaalVoorkeur,
   setZaakKanaalVoorkeur,
 } from './klantcontact-communicatievoorkeuren.ts';
@@ -197,6 +198,16 @@ export async function handleCreateContactgegeven(
         value
       );
 
+  if (response.status === 'OK') {
+    await meldContactgegevenWijziging(
+      res.locals.authProfileAndToken,
+      klantcontactBackend,
+      klantcontactConfig,
+      notifyClient,
+      { gebeurtenis: 'toegevoegd', type, id: response.content.id ?? '' }
+    );
+  }
+
   return sendResponse(res, response);
 }
 
@@ -223,9 +234,11 @@ export async function handleDeleteContactgegeven(
     );
   }
 
-  if (
-    !contactgegevens.content.some((contactgegeven) => contactgegeven.id === id)
-  ) {
+  const teVerwijderen = contactgegevens.content.find(
+    (contactgegeven) => contactgegeven.id === id
+  );
+
+  if (!teVerwijderen) {
     return sendResponse(
       res,
       apiErrorResult(
@@ -240,6 +253,16 @@ export async function handleDeleteContactgegeven(
     res.locals.authProfileAndToken,
     id
   );
+
+  if (response.status === 'OK') {
+    await meldContactgegevenWijziging(
+      res.locals.authProfileAndToken,
+      klantcontactBackend,
+      klantcontactConfig,
+      notifyClient,
+      { gebeurtenis: 'verwijderd', type: teVerwijderen.type, id }
+    );
+  }
 
   return sendResponse(res, response);
 }
@@ -352,7 +375,8 @@ export async function handleDeleteZaakKanaalVoorkeur(
     res.locals.authProfileAndToken,
     klantcontactBackend,
     klantcontactConfig,
-    zaakIdentificatie
+    zaakIdentificatie,
+    notifyClient
   );
 
   return sendResponse(res, response);
@@ -421,7 +445,8 @@ export async function handleSetThemaKanaalVoorkeur(
     res.locals.authProfileAndToken,
     klantcontactBackend,
     klantcontactConfig,
-    { themaId, kanaal, value }
+    { themaId, kanaal, value },
+    notifyClient
   );
 
   return sendResponse(res, response);
@@ -442,7 +467,8 @@ export async function handleDeleteThemaKanaalVoorkeur(
     res.locals.authProfileAndToken,
     klantcontactBackend,
     klantcontactConfig,
-    themaId
+    themaId,
+    notifyClient
   );
 
   return sendResponse(res, response);

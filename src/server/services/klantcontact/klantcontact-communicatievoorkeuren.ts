@@ -13,6 +13,7 @@ import {
   getValidZaakReferentie,
   getZaakKanaalVoorkeuren,
   isValidEmail,
+  isZaakContactgegeven,
   withoutThemaContactgegevens,
 } from './klantcontact-helpers.ts';
 import type {
@@ -34,7 +35,89 @@ import {
 import { getFullAddress } from '../../../universal/helpers/brp.ts';
 import type { AuthProfileAndToken } from '../../auth/auth-types.ts';
 import { fetchMyLocations } from '../bag/my-locations.ts';
-import type { NotifyClient } from '../notifynl/notifynl-client.ts';
+import type {
+  EmailBericht,
+  NotifyClient,
+} from '../notifynl/notifynl-client.ts';
+import type { SjabloonNaam } from '../notifynl/notifynl-sjablonen.ts';
+
+// Een mislukte bevestigingsmail mag de al uitgevoerde wijziging niet ongedaan maken of als fout melden.
+// Daarom alleen loggen, met het sjabloon en de foutmelding van de client en zonder het e-mailadres.
+async function stuurBevestigingsmail(
+  notifyClient: NotifyClient,
+  sjabloon: SjabloonNaam,
+  bericht: EmailBericht
+): Promise<void> {
+  try {
+    await notifyClient.verstuurEmail(sjabloon, bericht);
+  } catch (fout) {
+    logger.error(
+      `Bevestigingsmail (sjabloon ${sjabloon}) versturen mislukt: ${fout instanceof Error ? fout.message : 'onbekende fout'}`
+    );
+  }
+}
+
+const CONTACTGEGEVEN_OMSCHRIJVING: Partial<Record<ContactgegevenType, string>> =
+  { Email: 'e-mailadres', Telefoonnummer: 'telefoonnummer' };
+
+// Meldt dat de klant een e-mailadres of telefoonnummer heeft toegevoegd of verwijderd. De mail gaat naar een
+// bestaand geverifieerd e-mailadres van de klant (het standaardadres als dat er is), nooit naar het nieuwe
+// of verwijderde adres zelf: dat bereikt de eigenaar niet als iemand anders het account gebruikt, en een
+// nieuw adres is nog niet geverifieerd, dus daar mail je niet zomaar naartoe. Zonder zo'n adres komt er geen
+// mail. Een fout hier maakt de wijziging zelf nooit mislukt.
+export async function meldContactgegevenWijziging(
+  authProfileAndToken: AuthProfileAndToken,
+  backend: KlantcontactBackend,
+  config: GemeenteKlantcontactConfig,
+  notifyClient: NotifyClient | undefined,
+  {
+    gebeurtenis,
+    type,
+    id,
+  }: {
+    gebeurtenis: 'toegevoegd' | 'verwijderd';
+    type: ContactgegevenType;
+    id: string;
+  }
+): Promise<void> {
+  const omschrijving = CONTACTGEGEVEN_OMSCHRIJVING[type];
+
+  if (!notifyClient || !omschrijving) {
+    return;
+  }
+
+  const contactgegevens =
+    await backend.fetchContactgegevens(authProfileAndToken);
+
+  if (contactgegevens.status !== 'OK') {
+    return;
+  }
+
+  const ontvangers = contactgegevens.content.filter(
+    (contactgegeven) =>
+      contactgegeven.id !== id &&
+      contactgegeven.type === ContactgegevenTypes.Email &&
+      contactgegeven.isGeverifieerd &&
+      !isZaakContactgegeven(contactgegeven) &&
+      !getThemaId(config, contactgegeven)
+  );
+  const ontvanger = ontvangers.find(({ isDefault }) => isDefault) ?? ontvangers[0];
+
+  if (!ontvanger) {
+    return;
+  }
+
+  await stuurBevestigingsmail(
+    notifyClient,
+    gebeurtenis === 'toegevoegd'
+      ? 'contactgegevenToegevoegdEmail'
+      : 'contactgegevenVerwijderdEmail',
+    {
+      emailAdres: ontvanger.waarde,
+      personalisation: { contactgegeven: omschrijving },
+    }
+  );
+}
 
 export const ContactgegevenTypes = {
   Email: 'Email',
@@ -171,7 +254,8 @@ export async function setThemaKanaalVoorkeur(
   authProfileAndToken: AuthProfileAndToken,
   backend: KlantcontactBackend,
   config: GemeenteKlantcontactConfig,
-  { themaId, kanaal, value }: ThemaKanaalVoorkeurPayloadFrontend
+  { themaId, kanaal, value }: ThemaKanaalVoorkeurPayloadFrontend,
+  notifyClient?: NotifyClient
 ): Promise<ApiResponse<ThemaKanaalVoorkeurFrontend>> {
   const scope = getThemaScope(config, themaId);
 
@@ -221,6 +305,13 @@ export async function setThemaKanaalVoorkeur(
     );
   }
 
+  if (kanaal === ContactgegevenTypes.Email && notifyClient) {
+    await stuurBevestigingsmail(notifyClient, 'themavoorkeurEmail', {
+      emailAdres: value,
+      personalisation: { thema: themaId, kanaal: 'e-mail' },
+    });
+  }
+
   return apiSuccessResult({
     themaId,
     contactgegeven: nieuwContactgegeven.content,
@@ -233,7 +324,8 @@ export async function deleteThemaKanaalVoorkeur(
   authProfileAndToken: AuthProfileAndToken,
   backend: KlantcontactBackend,
   config: GemeenteKlantcontactConfig,
-  themaId: string
+  themaId: string,
+  notifyClient?: NotifyClient
 ): Promise<ApiResponse<null>> {
   if (!getThemaScope(config, themaId)) {
     return apiErrorResult('Onbekend thema', null);
@@ -246,18 +338,31 @@ export async function deleteThemaKanaalVoorkeur(
     return apiErrorResult('Ophalen van de contactgegevens mislukt', null);
   }
 
+  const themaContactgegevens = contactgegevens.content.filter(
+    (contactgegeven) => getThemaId(config, contactgegeven) === themaId
+  );
+
   const deleteResponses = await Promise.all(
-    contactgegevens.content
-      .filter(
-        (contactgegeven) => getThemaId(config, contactgegeven) === themaId
-      )
-      .map((contactgegeven) =>
-        backend.deleteContactgegeven(authProfileAndToken, contactgegeven.id)
-      )
+    themaContactgegevens.map((contactgegeven) =>
+      backend.deleteContactgegeven(authProfileAndToken, contactgegeven.id)
+    )
   );
 
   if (deleteResponses.some((response) => response.status !== 'OK')) {
     return apiErrorResult('Verwijderen van de themavoorkeur mislukt', null);
+  }
+
+  if (notifyClient) {
+    await Promise.all(
+      themaContactgegevens
+        .filter(({ type }) => type === ContactgegevenTypes.Email)
+        .map(({ waarde }) =>
+          stuurBevestigingsmail(notifyClient, 'themavoorkeurVerwijderdEmail', {
+            emailAdres: waarde,
+            personalisation: { thema: themaId },
+          })
+        )
+    );
   }
 
   return apiSuccessResult(null);
@@ -344,17 +449,10 @@ export async function setZaakKanaalVoorkeur(
 
   // Een mislukte bevestigingsmail mag de zojuist opgeslagen voorkeur niet ongedaan maken: die staat al goed.
   if (kanaal === ContactgegevenTypes.Email && notifyClient) {
-    try {
-      await notifyClient.verstuurEmail('zaakvoorkeurEmail', {
-        emailAdres: value,
-        personalisation: { zaak: zaakIdentificatie },
-      });
-    } catch (fout) {
-      // Geen e-mailadres in de log: de melding noemt alleen het sjabloon en de foutmelding van de client.
-      logger.error(
-        `Bevestigingsmail (sjabloon zaakvoorkeurEmail) versturen mislukt: ${fout instanceof Error ? fout.message : 'onbekende fout'}`
-      );
-    }
+    await stuurBevestigingsmail(notifyClient, 'zaakvoorkeurEmail', {
+      emailAdres: value,
+      personalisation: { zaak: zaakIdentificatie },
+    });
   }
 
   return apiSuccessResult({
@@ -369,11 +467,14 @@ export async function setZaakKanaalVoorkeur(
 // Is er geen zaakadres, dan is er niets te verwijderen en is het resultaat een succes.
 // Faalt een delete, dan volgt een foutresultaat; opnieuw proberen ruimt de rest op.
 // Contactgegevens (waarde) komen niet in foutmeldingen of logs.
+// Was het verwijderde adres een e-mailadres, dan krijgt dat adres een bevestigingsmail (story #82). Een
+// mislukte mail wordt gelogd en maakt het resultaat niet fout: de voorkeur is dan al verwijderd.
 export async function deleteZaakKanaalVoorkeur(
   authProfileAndToken: AuthProfileAndToken,
   backend: KlantcontactBackend,
   config: GemeenteKlantcontactConfig,
-  zaakIdentificatie: string
+  zaakIdentificatie: string,
+  notifyClient?: NotifyClient
 ): Promise<ApiResponse<null>> {
   const referentie = getValidZaakReferentie(config, zaakIdentificatie);
 
@@ -400,6 +501,22 @@ export async function deleteZaakKanaalVoorkeur(
 
   if (deleteResponses.some((response) => response.status !== 'OK')) {
     return apiErrorResult('Verwijderen van de zaakvoorkeur mislukt', null);
+  }
+
+  if (notifyClient) {
+    const verwijderdeAdressen = zaakContactgegevens.filter(
+      ({ type }) => type === ContactgegevenTypes.Email
+    );
+
+    await Promise.all(
+      verwijderdeAdressen.map(async ({ waarde }) => {
+        await stuurBevestigingsmail(
+          notifyClient,
+          'zaakvoorkeurVerwijderdEmail',
+          { emailAdres: waarde, personalisation: { zaak: zaakIdentificatie } }
+        );
+      })
+    );
   }
 
   return apiSuccessResult(null);
