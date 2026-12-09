@@ -9,6 +9,7 @@ import {
   getKlantcontactBackendNaam,
   type KlantcontactBackendNaam,
 } from './klantcontact-service-config.ts';
+import { createNotifyNlClient } from '../notifynl/notifynl-client.ts';
 
 export function createKlantcontactBackend(
   naam: KlantcontactBackendNaam,
@@ -29,3 +30,9 @@ export const klantcontactBackend = createKlantcontactBackend(
   getKlantcontactBackendNaam(),
   klantcontactConfig
 );
+
+// Zonder notifyNl-configuratie (bijv. lokaal zonder sleutel) wordt er geen bevestigingsmail verstuurd;
+// setZaakKanaalVoorkeur slaat het versturen dan over (zie klantcontact-communicatievoorkeuren.ts).
+export const notifyClient = klantcontactConfig.notifyNl
+  ? createNotifyNlClient(klantcontactConfig.notifyNl)
+  : undefined;

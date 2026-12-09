@@ -11,6 +11,7 @@ import {
   getThemaKeuzeThemaIds,
   getValidZaakReferentie,
   getZaakKanaalVoorkeuren,
+  isValidEmail,
   withoutThemaContactgegevens,
 } from './klantcontact-helpers.ts';
 import type {
@@ -32,6 +33,7 @@ import {
 import { getFullAddress } from '../../../universal/helpers/brp.ts';
 import type { AuthProfileAndToken } from '../../auth/auth-types.ts';
 import { fetchMyLocations } from '../bag/my-locations.ts';
+import type { NotifyClient } from '../notifynl/notifynl-client.ts';
 
 export const ContactgegevenTypes = {
   Email: 'Email',
@@ -271,13 +273,19 @@ export async function setZaakKanaalVoorkeur(
   authProfileAndToken: AuthProfileAndToken,
   backend: KlantcontactBackend,
   config: GemeenteKlantcontactConfig,
-  { zaakIdentificatie, kanaal, value }: ZaakKanaalVoorkeurPayloadFrontend
+  { zaakIdentificatie, kanaal, value }: ZaakKanaalVoorkeurPayloadFrontend,
+  notifyClient?: NotifyClient
 ): Promise<ApiResponse<ZaakKanaalVoorkeurFrontend>> {
   if (!config.zaakVoorkeur.kanalen.includes(kanaal)) {
     return apiErrorResult(
       'Kanaal is niet toegestaan voor een zaakvoorkeur',
       null
     );
+  }
+
+  // AC #79: een ongeldig e-mailadres geeft een duidelijke foutmelding, vóór er iets wordt opgeslagen.
+  if (kanaal === ContactgegevenTypes.Email && !isValidEmail(value.trim())) {
+    return apiErrorResult('Voer een geldig e-mailadres in', null);
   }
 
   const referentie = getValidZaakReferentie(config, zaakIdentificatie);
@@ -331,6 +339,19 @@ export async function setZaakKanaalVoorkeur(
     }
 
     return apiErrorResult('Verwijderen van de oude zaakvoorkeur mislukt', null);
+  }
+
+  // Een mislukte bevestigingsmail mag de zojuist opgeslagen voorkeur niet ongedaan maken: die staat al goed.
+  if (kanaal === ContactgegevenTypes.Email && notifyClient) {
+    try {
+      await notifyClient.verstuurEmail({
+        emailAdres: value,
+        personalisation: { zaak: zaakIdentificatie },
+      });
+    } catch {
+      // Bewust geslikt (zie opmerking hierboven). De afzonderlijke retry-met-maximum uit de AC van
+      // #79 hoort in verstuurEmail/de NotifyNL-client zelf, dit is alleen de aanroep.
+    }
   }
 
   return apiSuccessResult({

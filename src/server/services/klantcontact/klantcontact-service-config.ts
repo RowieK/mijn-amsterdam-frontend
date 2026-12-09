@@ -51,6 +51,17 @@ export const salesforceDataRequestConfig = {
   },
 };
 
+// Alleen gezet als alle drie de variabelen aanwezig zijn: zonder sjabloon-id of sleutel versturen we
+// geen bevestigingsmail (story #79), in plaats van met een kapotte config te proberen.
+function getNotifyNlConfig() {
+  const apiKey = getFromEnv('BFF_NOTIFYNL_API_KEY', false);
+  const templateId = getFromEnv('BFF_NOTIFYNL_TEMPLATE_ID', false);
+  const baseUrl =
+    getFromEnv('BFF_NOTIFYNL_BASE_URL', false) || 'https://api.notifynl.nl';
+
+  return apiKey && templateId ? { baseUrl, apiKey, templateId } : undefined;
+}
+
 export function getAmsterdamKlantcontactConfig(): GemeenteKlantcontactConfig {
   return {
     profielservice: {
@@ -62,6 +73,7 @@ export function getAmsterdamKlantcontactConfig(): GemeenteKlantcontactConfig {
       token: getFromEnv('BFF_OPENKLANT_TOKEN', false),
     },
     openZaak: getOpenZaakConfig(),
+    notifyNl: getNotifyNlConfig(),
     zaakVoorkeur: {
       referentie: zaakIdentificatieAlsReferentie,
       kanalen: ['Email', 'Telefoonnummer'],

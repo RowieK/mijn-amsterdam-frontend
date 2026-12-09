@@ -4,6 +4,7 @@ import type { Request } from 'express';
 import {
   klantcontactBackend,
   klantcontactConfig,
+  notifyClient,
 } from './klantcontact-backend.ts';
 import {
   ContactgegevenTypes,
@@ -328,7 +329,8 @@ export async function handleSetZaakKanaalVoorkeur(
     res.locals.authProfileAndToken,
     klantcontactBackend,
     klantcontactConfig,
-    { zaakIdentificatie, kanaal, value }
+    { zaakIdentificatie, kanaal, value },
+    notifyClient
   );
 
   return sendResponse(res, response);

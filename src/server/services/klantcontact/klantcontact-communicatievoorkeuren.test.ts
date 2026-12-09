@@ -11,6 +11,7 @@ import {
   zaakIdentificatieAlsReferentie,
 } from './klantcontact-helpers.ts';
 import type { ContactgegevenSource } from './klantcontact-profieldienst-types.ts';
+import type { NotifyClient } from '../notifynl/notifynl-client.ts';
 import { getAuthProfileAndToken } from '../../../testing/utils.ts';
 import {
   apiErrorResult,
@@ -69,6 +70,13 @@ function getBackend(overrides: Partial<KlantcontactBackend> = {}) {
   } satisfies KlantcontactBackend;
 }
 
+function getNotifyClient(overrides: Partial<NotifyClient> = {}) {
+  return {
+    verstuurEmail: vi.fn().mockResolvedValue({ id: 'notify-1' }),
+    ...overrides,
+  } satisfies NotifyClient;
+}
+
 describe('setZaakKanaalVoorkeur', () => {
   const authProfileAndToken = getAuthProfileAndToken();
   const payload = {
@@ -94,6 +102,36 @@ describe('setZaakKanaalVoorkeur', () => {
     expect(result.status).toBe('ERROR');
     expect(backend.createContactgegeven).not.toHaveBeenCalled();
     expect(backend.deleteContactgegeven).not.toHaveBeenCalled();
+  });
+
+  test('geeft een duidelijke foutmelding bij een ongeldig e-mailadres, zonder iets op te slaan', async () => {
+    const backend = getBackend();
+
+    const result = await setZaakKanaalVoorkeur(
+      authProfileAndToken,
+      backend,
+      config,
+      { ...payload, value: 'geen-emailadres' }
+    );
+
+    expect(result).toEqual(
+      apiErrorResult('Voer een geldig e-mailadres in', null)
+    );
+    expect(backend.fetchContactgegevens).not.toHaveBeenCalled();
+    expect(backend.createContactgegeven).not.toHaveBeenCalled();
+  });
+
+  test('controleert het e-mailadres niet bij kanaal Telefoonnummer', async () => {
+    const backend = getBackend();
+
+    const result = await setZaakKanaalVoorkeur(
+      authProfileAndToken,
+      backend,
+      config,
+      { zaakIdentificatie: ZAAK, kanaal: 'Telefoonnummer', value: '0612345678' }
+    );
+
+    expect(result.status).toBe('OK');
   });
 
   test('maakt een nieuw adres met referentie en isDefault false, zonder delete als er geen zaakadres is', async () => {
@@ -454,6 +492,70 @@ describe('setZaakKanaalVoorkeur', () => {
     );
 
     expect(result.content?.contactgegeven.isVerified).toBe(false);
+  });
+
+  test('stuurt een bevestigingsmail via NotifyNL als het kanaal Email is', async () => {
+    const backend = getBackend();
+    const notifyClient = getNotifyClient();
+
+    await setZaakKanaalVoorkeur(
+      authProfileAndToken,
+      backend,
+      config,
+      payload,
+      notifyClient
+    );
+
+    expect(notifyClient.verstuurEmail).toHaveBeenCalledTimes(1);
+    expect(notifyClient.verstuurEmail).toHaveBeenCalledWith({
+      emailAdres: NIEUWE_WAARDE,
+      personalisation: { zaak: ZAAK },
+    });
+  });
+
+  test('stuurt geen mail als het kanaal Telefoonnummer is', async () => {
+    const backend = getBackend();
+    const notifyClient = getNotifyClient();
+
+    await setZaakKanaalVoorkeur(
+      authProfileAndToken,
+      backend,
+      config,
+      { ...payload, kanaal: 'Telefoonnummer', value: '0612345678' },
+      notifyClient
+    );
+
+    expect(notifyClient.verstuurEmail).not.toHaveBeenCalled();
+  });
+
+  test('geeft toch een succesresultaat als de bevestigingsmail mislukt', async () => {
+    const backend = getBackend();
+    const notifyClient = getNotifyClient({
+      verstuurEmail: vi.fn().mockRejectedValue(new Error('NotifyNL ligt eruit')),
+    });
+
+    const result = await setZaakKanaalVoorkeur(
+      authProfileAndToken,
+      backend,
+      config,
+      payload,
+      notifyClient
+    );
+
+    expect(result.status).toBe('OK');
+  });
+
+  test('slaat de bevestigingsmail over zonder notifyClient', async () => {
+    const backend = getBackend();
+
+    const result = await setZaakKanaalVoorkeur(
+      authProfileAndToken,
+      backend,
+      config,
+      payload
+    );
+
+    expect(result.status).toBe('OK');
   });
 });
 
