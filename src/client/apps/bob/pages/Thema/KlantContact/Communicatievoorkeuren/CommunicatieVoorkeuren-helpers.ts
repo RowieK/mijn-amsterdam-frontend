@@ -193,3 +193,10 @@ export function getZaakThemaNotificaties(
     kanalen: [...new Set(kanalen)],
   };
 }
+
+// handleResponse in useBffApi zet de melding van de BFF achter "message: ". Alleen bij een 400 is dat een melding
+// over de invoer van de burger; bij andere fouten blijft de technische tekst buiten beeld.
+export function getInvoerFoutmelding(errorData: string | null): string | null {
+  const match = errorData?.match(/failed with status 400 message: (.+)$/);
+  return match ? match[1] : null;
+}

@@ -285,7 +285,7 @@ export async function setZaakKanaalVoorkeur(
 
   // AC #79: een ongeldig e-mailadres geeft een duidelijke foutmelding, vóór er iets wordt opgeslagen.
   if (kanaal === ContactgegevenTypes.Email && !isValidEmail(value.trim())) {
-    return apiErrorResult('Voer een geldig e-mailadres in', null);
+    return apiErrorResult('Voer een geldig e-mailadres in', null, 400);
   }
 
   const referentie = getValidZaakReferentie(config, zaakIdentificatie);

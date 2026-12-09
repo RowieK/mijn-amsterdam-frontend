@@ -12,6 +12,7 @@ import {
 import {
   findKanaalVoorContactgegeven,
   formatZaakKanaal,
+  getInvoerFoutmelding,
   getKanaalSleutel,
   getVerifiedZaakKanalen,
 } from './CommunicatieVoorkeuren-helpers.ts';
@@ -79,6 +80,7 @@ export function ZaakKanaalVoorkeur({
     fetch: setVoorkeur,
     isLoading: isSaving,
     isError: isSaveError,
+    errorData: saveErrorData,
   } = useSetZaakKanaalVoorkeur((_voorkeur, success) => {
     setIsSaved(success);
   }, zaakIdentificatie);
@@ -116,6 +118,9 @@ export function ZaakKanaalVoorkeur({
 
   const name = `zaakvoorkeur-${zaakIdentificatie}`;
   const hasError = isSaveError || isDeleteError;
+  const invoerFoutmelding = isSaveError
+    ? getInvoerFoutmelding(saveErrorData)
+    : null;
 
   return (
     <form onSubmit={handleSubmit} className="ams-mb-l">
@@ -196,8 +201,8 @@ export function ZaakKanaalVoorkeur({
           headingLevel={4}
         >
           <Paragraph>
-            Uw voorkeur voor deze zaak kon niet worden opgeslagen. Probeer het
-            later opnieuw.
+            {invoerFoutmelding ??
+              'Uw voorkeur voor deze zaak kon niet worden opgeslagen. Probeer het later opnieuw.'}
           </Paragraph>
         </Alert>
       )}

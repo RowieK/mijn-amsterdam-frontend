@@ -114,8 +114,9 @@ describe('setZaakKanaalVoorkeur', () => {
       { ...payload, value: 'geen-emailadres' }
     );
 
+    // 400: de invoer klopt niet, dus de frontend toont deze melding in plaats van "probeer het later opnieuw".
     expect(result).toEqual(
-      apiErrorResult('Voer een geldig e-mailadres in', null)
+      apiErrorResult('Voer een geldig e-mailadres in', null, 400)
     );
     expect(backend.fetchContactgegevens).not.toHaveBeenCalled();
     expect(backend.createContactgegeven).not.toHaveBeenCalled();

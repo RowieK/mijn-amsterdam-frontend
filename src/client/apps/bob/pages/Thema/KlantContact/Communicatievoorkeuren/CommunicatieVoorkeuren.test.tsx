@@ -725,6 +725,41 @@ describe('CommunicatieVoorkeuren', () => {
       expect(screen.queryByText('Voorkeur opgeslagen')).not.toBeInTheDocument();
       expect(getZaakVoorkeurenInStore()).toEqual([smsVoorkeur]);
     });
+
+    it('toont de foutmelding van de BFF als het e-mailadres ongeldig is, in plaats van later opnieuw proberen', async () => {
+      const user = userEvent.setup();
+      setStateInStore([smsVoorkeur]);
+      const setScope = bffApi
+        .post('/services/klantcontact/zaakvoorkeur/set')
+        .reply(400, {
+          status: 'ERROR',
+          message: 'Voer een geldig e-mailadres in',
+          content: null,
+        });
+
+      renderCommunicatieVoorkeuren({
+        zaakThemas,
+        zaakKanaalVoorkeuren: [smsVoorkeur],
+      });
+      await openModal(user);
+
+      const { group, form } = getZaakForm(ZAAK_1);
+      await user.click(
+        within(group).getByRole('radio', { name: 'E-mail: test@example.com' })
+      );
+      await user.click(within(form).getByRole('button', { name: 'Opslaan' }));
+
+      await waitFor(() => {
+        expect(setScope.isDone()).toBe(true);
+        expect(
+          within(form).getByText('Voer een geldig e-mailadres in')
+        ).toBeInTheDocument();
+      });
+      expect(
+        within(form).queryByText(/Probeer het later opnieuw/)
+      ).not.toBeInTheDocument();
+      expect(getZaakVoorkeurenInStore()).toEqual([smsVoorkeur]);
+    });
   });
 
   describe('keuze voor het hele thema', () => {
