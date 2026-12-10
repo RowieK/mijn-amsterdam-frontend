@@ -7,6 +7,7 @@ import type {
 } from './klantcontact-openklant-types.ts';
 import { createOpenKlantBackend } from './klantcontact-openklant.ts';
 import { getAmsterdamKlantcontactConfig } from './klantcontact-service-config.ts';
+import type { NotifyClient } from '../notifynl/notifynl-client.ts';
 import { remoteApiHost } from '../../../testing/setup.ts';
 import { getAuthProfileAndToken, remoteApi } from '../../../testing/utils.ts';
 import type { AuthProfileAndToken } from '../../auth/auth-types.ts';
@@ -663,6 +664,247 @@ describe('klantcontact-openklant', () => {
       }).zaakIsVanGebruiker(authProfileAndToken, ZAAK_IDENTIFICATIE);
 
       expect(response).toMatchObject({ status: 'ERROR', code: 503 });
+    });
+  });
+  describe('telefoonnummer verifiëren met een sms-code', () => {
+    const NUMMER_INVOER = '06 12345678';
+    const NUMMER = '+31612345678';
+    const ADRES_UUID = '44444444-4444-4444-8444-444444444444';
+
+    function getNotifyClient() {
+      return {
+        verstuurEmail: vi.fn().mockResolvedValue({ id: 'notify-1' }),
+        verstuurSms: vi.fn().mockResolvedValue({ id: 'notify-2' }),
+      } satisfies NotifyClient;
+    }
+
+    function getBackendMetVerificatie(notifyClient: NotifyClient) {
+      return createOpenKlantBackend(
+        { ...config, verificatie: { secret: 'een-verzonnen-geheim' } },
+        notifyClient
+      );
+    }
+
+    function getVerstuurdeCode(notifyClient: ReturnType<typeof getNotifyClient>) {
+      return notifyClient.verstuurSms.mock.calls[0][1].personalisation.code;
+    }
+
+    function mockCreateOnbevestigd(onBody: (body: unknown) => void = () => undefined) {
+      remoteApi
+        .post(`${BASE_PATH}/digitaleadressen`, (body) => {
+          onBody(body);
+          return true;
+        })
+        .reply(201, (_uri, body) => ({
+          ...digitaalAdres({ verificatieDatum: null }),
+          ...(body as object),
+          uuid: ADRES_UUID,
+        }));
+    }
+
+    function onbevestigdTelefoonnummer() {
+      return digitaalAdres({
+        uuid: ADRES_UUID,
+        adres: NUMMER,
+        soortDigitaalAdres: 'telefoonnummer',
+        verificatieDatum: null,
+      });
+    }
+
+    test('stuurt een sms met een code naar het nummer in E.164 voordat het adres wordt aangemaakt', async () => {
+      const notifyClient = getNotifyClient();
+      mockPartijen([partij([])]);
+      let body: unknown;
+      mockCreateOnbevestigd((requestBody) => (body = requestBody));
+
+      const response = await getBackendMetVerificatie(
+        notifyClient
+      ).createContactgegeven(
+        authProfileAndToken,
+        'Telefoonnummer',
+        NUMMER_INVOER
+      );
+
+      expect(response.status).toBe('OK');
+      expect(notifyClient.verstuurSms).toHaveBeenCalledTimes(1);
+      expect(notifyClient.verstuurSms).toHaveBeenCalledWith('verificatieSms', {
+        telefoonnummer: NUMMER,
+        personalisation: { code: expect.stringMatching(/^\d{6}$/) },
+      });
+      expect(body).toMatchObject({ adres: NUMMER });
+      expect(body).not.toHaveProperty('verificatieDatum');
+    });
+
+    test('maakt het adres niet aan als de sms niet verstuurd kan worden', async () => {
+      const notifyClient = getNotifyClient();
+      notifyClient.verstuurSms.mockRejectedValue(new Error('HTTP 400'));
+      mockPartijen([partij([])]);
+      const createMock = remoteApi
+        .post(`${BASE_PATH}/digitaleadressen`)
+        .reply(201, digitaalAdres());
+
+      const response = await getBackendMetVerificatie(
+        notifyClient
+      ).createContactgegeven(
+        authProfileAndToken,
+        'Telefoonnummer',
+        NUMMER_INVOER
+      );
+
+      expect(response).toMatchObject({ status: 'ERROR', content: null });
+      expect(createMock.pendingMocks()).toHaveLength(1); // niet aangeroepen
+    });
+
+    test('maakt het adres niet aan en geeft 503 zonder NotifyNL-client of geheim', async () => {
+      mockPartijen([partij([])]);
+      const createMock = remoteApi
+        .post(`${BASE_PATH}/digitaleadressen`)
+        .reply(201, digitaalAdres());
+
+      const response = await createOpenKlantBackend(
+        config
+      ).createContactgegeven(
+        authProfileAndToken,
+        'Telefoonnummer',
+        NUMMER_INVOER
+      );
+
+      expect(response).toMatchObject({
+        status: 'ERROR',
+        content: null,
+        code: 503,
+      });
+      expect(createMock.pendingMocks()).toHaveLength(1); // niet aangeroepen
+    });
+
+    test('stuurt geen sms voor een nummer dat al geverifieerd is', async () => {
+      const notifyClient = getNotifyClient();
+      mockPartijen([
+        partij([
+          digitaalAdres({
+            adres: NUMMER,
+            soortDigitaalAdres: 'telefoonnummer',
+          }),
+        ]),
+      ]);
+      mockCreateOnbevestigd();
+
+      await getBackendMetVerificatie(notifyClient).createContactgegeven(
+        authProfileAndToken,
+        'Telefoonnummer',
+        NUMMER_INVOER
+      );
+
+      expect(notifyClient.verstuurSms).not.toHaveBeenCalled();
+    });
+
+    test('stuurt geen sms voor een e-mailadres', async () => {
+      const notifyClient = getNotifyClient();
+      mockPartijen([partij([])]);
+      mockCreateOnbevestigd();
+
+      await getBackendMetVerificatie(notifyClient).createContactgegeven(
+        authProfileAndToken,
+        'Email',
+        'mokum@example.org'
+      );
+
+      expect(notifyClient.verstuurSms).not.toHaveBeenCalled();
+    });
+
+    test('zet de verificatieDatum van het adres bij een juiste code', async () => {
+      const notifyClient = getNotifyClient();
+      const backendMetVerificatie = getBackendMetVerificatie(notifyClient);
+      mockPartijen([partij([])]);
+      mockCreateOnbevestigd();
+      await backendMetVerificatie.createContactgegeven(
+        authProfileAndToken,
+        'Telefoonnummer',
+        NUMMER_INVOER
+      );
+
+      mockPartijen([partij([onbevestigdTelefoonnummer()])]);
+      let body: unknown;
+      remoteApi
+        .patch(`${BASE_PATH}/digitaleadressen/${ADRES_UUID}`, (requestBody) => {
+          body = requestBody;
+          return true;
+        })
+        .reply(200, {});
+
+      const response = await backendMetVerificatie.verifyContactgegeven(
+        authProfileAndToken,
+        {
+          type: 'Telefoonnummer',
+          value: NUMMER_INVOER,
+          code: getVerstuurdeCode(notifyClient),
+        }
+      );
+
+      expect(response).toEqual({ status: 'OK', content: { verified: true } });
+      expect(body).toEqual({
+        verificatieDatum: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      });
+    });
+
+    test('geeft verified false en past niets aan bij een onjuiste code', async () => {
+      const notifyClient = getNotifyClient();
+      const backendMetVerificatie = getBackendMetVerificatie(notifyClient);
+      mockPartijen([partij([])]);
+      mockCreateOnbevestigd();
+      await backendMetVerificatie.createContactgegeven(
+        authProfileAndToken,
+        'Telefoonnummer',
+        NUMMER_INVOER
+      );
+      const juisteCode = getVerstuurdeCode(notifyClient);
+
+      mockPartijen([partij([onbevestigdTelefoonnummer()])]);
+      const patchMock = remoteApi
+        .patch(`${BASE_PATH}/digitaleadressen/${ADRES_UUID}`)
+        .reply(200, {});
+
+      const response = await backendMetVerificatie.verifyContactgegeven(
+        authProfileAndToken,
+        {
+          type: 'Telefoonnummer',
+          value: NUMMER_INVOER,
+          code: juisteCode === '000000' ? '111111' : '000000',
+        }
+      );
+
+      expect(response).toEqual({ status: 'OK', content: { verified: false } });
+      expect(patchMock.pendingMocks()).toHaveLength(1); // niet aangeroepen
+    });
+
+    test('geeft 404 voor een nummer dat niet bij de partij hoort', async () => {
+      mockPartijen([partij([])]);
+
+      const response = await getBackendMetVerificatie(
+        getNotifyClient()
+      ).verifyContactgegeven(authProfileAndToken, {
+        type: 'Telefoonnummer',
+        value: NUMMER_INVOER,
+        code: '123456',
+      });
+
+      expect(response).toMatchObject({ status: 'ERROR', code: 404 });
+    });
+
+    test('geeft 503 zonder NotifyNL-client of geheim', async () => {
+      const response = await createOpenKlantBackend(
+        config
+      ).verifyContactgegeven(authProfileAndToken, {
+        type: 'Telefoonnummer',
+        value: NUMMER_INVOER,
+        code: '123456',
+      });
+
+      expect(response).toMatchObject({
+        status: 'ERROR',
+        content: null,
+        code: 503,
+      });
     });
   });
 });

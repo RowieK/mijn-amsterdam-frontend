@@ -37,7 +37,7 @@ describe('createKlantcontactBackend', () => {
     code: '123456',
   } as const;
 
-  // Open Klant heeft geen verificatie en weigert direct (501). De profielservice doet er een HTTP-aanroep voor,
+  // Open Klant verifieert alleen telefoonnummers en weigert een e-mailadres direct (501). De profielservice doet er een HTTP-aanroep voor,
   // die in deze test niet is gestubd en dus mislukt zonder 501 te geven.
   test('kiest de Open Klant-backend voor "openklant"', async () => {
     const response = await createKlantcontactBackend(

@@ -4,6 +4,7 @@ import type {
   CreateContactgegevenOptions,
   GemeenteKlantcontactConfig,
   ProfielserviceBackend,
+  VerifyVerificationRequestProps,
 } from './klantcontact-backend-types.ts';
 import {
   fetchZaakVoorkeurZaken,
@@ -19,8 +20,14 @@ import type {
   ContactgegevenSource,
   ContactgegevenType,
   DienstverlenerSource,
+  VerifyVerificationRequestResponse,
 } from './klantcontact-profieldienst-types.ts';
 import { normalizeTelefoonnummer } from './klantcontact-profieldienst.ts';
+import {
+  createVerificatieDienst,
+  notConfiguredResult as verificatieNotConfiguredResult,
+  type VerificatieDienst,
+} from './klantcontact-verificatie.ts';
 import {
   apiErrorResult,
   apiSuccessResult,
@@ -30,6 +37,10 @@ import type { AuthProfileAndToken } from '../../auth/auth-types.ts';
 import { getCustomApiConfig } from '../../helpers/source-api-helpers.ts';
 import { requestData } from '../../helpers/source-api-request.ts';
 import { joinApiUrl, requestAllPages } from '../../helpers/zgw-api-helpers.ts';
+import {
+  createNotifyNlClient,
+  type NotifyClient,
+} from '../notifynl/notifynl-client.ts';
 import { zaakIsVanGebruiker as zaakIsVanGebruikerInOpenZaak } from '../openzaak/openzaak-api-service.ts';
 
 type OpenKlantConfig = NonNullable<GemeenteKlantcontactConfig['openKlant']>;
@@ -244,8 +255,10 @@ async function fetchContactgegevens(
 
 // Open Klant kent geen verificatie van een adres, alleen een `verificatieDatum`. Een zaakadres met dezelfde waarde
 // als een al geverifieerd adres van dezelfde partij erft die datum. Anders is het nieuwe adres ongeverifieerd.
+// Bij een telefoonnummer dat nog niet geverifieerd is, wordt eerst een sms met een code verstuurd (zie verifyContactgegeven).
 async function createContactgegeven(
   config: OpenKlantConfig,
+  verificatie: VerificatieDienst | null,
   authProfileAndToken: AuthProfileAndToken,
   contactgegevenType: ContactgegevenType,
   contactgegevenWaarde: string,
@@ -295,6 +308,23 @@ async function createContactgegeven(
       (digitaalAdres.adres === adres.content ||
         digitaalAdres.adres === contactgegevenWaarde)
   );
+
+  // Een telefoonnummer dat nog niet geverifieerd is krijgt eerst een sms met een code. Lukt dat niet, of is
+  // verificatie niet geconfigureerd, dan wordt er geen adres aangemaakt.
+  if (contactgegevenType === 'Telefoonnummer' && !geverifieerdAdres) {
+    if (!verificatie) {
+      return verificatieNotConfiguredResult();
+    }
+
+    const codeVerstuurd = await verificatie.stuurCode(
+      authProfileAndToken,
+      adres.content
+    );
+
+    if (codeVerstuurd.status !== 'OK') {
+      return codeVerstuurd;
+    }
+  }
 
   const payload: DigitaalAdresPayloadSource = {
     verstrektDoorPartij: { uuid: partij.content.uuid, url: partij.content.url },
@@ -369,10 +399,131 @@ async function deleteContactgegeven(
   return requestData<null>(apiConfig);
 }
 
-export function createOpenKlantBackend({
-  openKlant = {},
-  openZaak = {},
-}: GemeenteKlantcontactConfig): ProfielserviceBackend {
+// Open Klant kent geen verificatie van een adres, alleen een `verificatieDatum`. De code wordt door de BFF gemaakt en
+// per sms verstuurd (zie klantcontact-verificatie.ts). Bij een juiste code krijgt het adres een `verificatieDatum`.
+// Alleen een telefoonnummer dat bij de partij van de ingelogde gebruiker hoort kan geverifieerd worden.
+// Het nummer en de code komen niet in foutmeldingen of logs.
+async function verifyContactgegeven(
+  config: OpenKlantConfig,
+  verificatie: VerificatieDienst | null,
+  authProfileAndToken: AuthProfileAndToken,
+  { value, code, type }: VerifyVerificationRequestProps
+): Promise<ApiResponse<VerifyVerificationRequestResponse>> {
+  // E-mail wordt nog niet geverifieerd.
+  if (type !== 'Telefoonnummer') {
+    return apiErrorResult(
+      'Verificatie van dit type contactgegeven wordt niet ondersteund door de Open Klant-backend',
+      null,
+      HttpStatusCode.NotImplemented
+    );
+  }
+
+  if (!isConfigured(config)) {
+    return notConfiguredResult();
+  }
+
+  if (!verificatie) {
+    return verificatieNotConfiguredResult();
+  }
+
+  const telefoonnummer = normalizeTelefoonnummer(value);
+
+  if (telefoonnummer.status !== 'OK') {
+    return telefoonnummer;
+  }
+
+  const partij = await fetchPartij(config, authProfileAndToken);
+
+  if (partij.status !== 'OK') {
+    return partij;
+  }
+
+  const adressen = partij.content
+    ? getDigitaleAdressen(partij.content).filter(
+        (digitaalAdres) =>
+          digitaalAdres.soortDigitaalAdres === 'telefoonnummer' &&
+          (digitaalAdres.adres === telefoonnummer.content ||
+            digitaalAdres.adres === value)
+      )
+    : [];
+
+  if (adressen.length === 0) {
+    return apiErrorResult(
+      'Contactgegeven niet gevonden',
+      null,
+      HttpStatusCode.NotFound
+    );
+  }
+
+  const teVerifierenAdressen = adressen.filter(
+    (digitaalAdres) => !digitaalAdres.verificatieDatum
+  );
+
+  // Alles is al geverifieerd: de code hoeft niet meer gecontroleerd te worden.
+  if (teVerifierenAdressen.length === 0) {
+    return apiSuccessResult({ verified: true });
+  }
+
+  const controle = verificatie.controleerCode(
+    authProfileAndToken,
+    telefoonnummer.content,
+    code
+  );
+
+  if (controle.status !== 'OK') {
+    return controle;
+  }
+
+  if (!controle.content.verified) {
+    return apiSuccessResult({ verified: false });
+  }
+
+  // Open Klant bewaart een datum zonder tijdstip.
+  const verificatieDatum = new Date().toISOString().slice(0, 10);
+
+  // Meerdere ongeverifieerde adressen met hetzelfde nummer (bijvoorbeeld na opnieuw invoeren) krijgen dezelfde datum.
+  for (const digitaalAdres of teVerifierenAdressen) {
+    const apiConfig = getCustomApiConfig(
+      { url: config.url },
+      {
+        method: 'PATCH',
+        data: { verificatieDatum },
+        headers: getHeaders(config),
+        formatUrl: ({ url }) =>
+          joinApiUrl(String(url), `digitaleadressen/${digitaalAdres.uuid}`),
+        transformResponse: () => null,
+        enableCache: false,
+      }
+    );
+
+    const patchResponse = await requestData<null>(apiConfig);
+
+    if (patchResponse.status !== 'OK') {
+      return patchResponse;
+    }
+  }
+
+  return apiSuccessResult({ verified: true });
+}
+
+// De verificatie gebruikt dezelfde NotifyNL-client als de bevestigingsberichten. Een andere client is alleen voor
+// tests nodig.
+export function createOpenKlantBackend(
+  {
+    openKlant = {},
+    openZaak = {},
+    notifyNl,
+    verificatie: verificatieConfig,
+  }: GemeenteKlantcontactConfig,
+  notifyClient: NotifyClient | undefined = notifyNl
+    ? createNotifyNlClient(notifyNl, notifyNl.sjablonen)
+    : undefined
+): ProfielserviceBackend {
+  const verificatie = createVerificatieDienst({
+    notifyClient,
+    secret: verificatieConfig?.secret,
+  });
+
   return {
     fetchContactgegevens: (authProfileAndToken) =>
       fetchContactgegevens(openKlant, authProfileAndToken),
@@ -384,6 +535,7 @@ export function createOpenKlantBackend({
     ) =>
       createContactgegeven(
         openKlant,
+        verificatie,
         authProfileAndToken,
         contactgegevenType,
         contactgegevenWaarde,
@@ -391,16 +543,8 @@ export function createOpenKlantBackend({
       ),
     deleteContactgegeven: (authProfileAndToken, contactgegevenId) =>
       deleteContactgegeven(openKlant, authProfileAndToken, contactgegevenId),
-    // Open Klant heeft geen verificatie-endpoint (plan, open punt 11): een code versturen en controleren
-    // gebeurt buiten Open Klant, bijvoorbeeld via Notify NL. Dat is nog niet gebouwd.
-    verifyContactgegeven: () =>
-      Promise.resolve(
-        apiErrorResult(
-          'Verificatie van een contactgegeven wordt niet ondersteund door de Open Klant-backend',
-          null,
-          HttpStatusCode.NotImplemented
-        )
-      ),
+    verifyContactgegeven: (authProfileAndToken, props) =>
+      verifyContactgegeven(openKlant, verificatie, authProfileAndToken, props),
     zaakIsVanGebruiker: (authProfileAndToken, zaakIdentificatie) =>
       zaakIsVanGebruikerInOpenZaak(
         openZaak,

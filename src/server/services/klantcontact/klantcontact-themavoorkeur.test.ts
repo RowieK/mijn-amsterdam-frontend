@@ -216,6 +216,7 @@ describe('withoutThemaContactgegevens', () => {
 function getNotifyClient(overrides: Partial<NotifyClient> = {}) {
   return {
     verstuurEmail: vi.fn().mockResolvedValue({ id: 'notify-1' }),
+    verstuurSms: vi.fn().mockResolvedValue({ id: 'notify-2' }),
     ...overrides,
   } satisfies NotifyClient;
 }

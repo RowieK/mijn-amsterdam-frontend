@@ -16,6 +16,7 @@ import {
   isZaakContactgegeven,
   withoutThemaContactgegevens,
 } from './klantcontact-helpers.ts';
+import { normalizeTelefoonnummer } from './klantcontact-profieldienst.ts';
 import type {
   CommunicatievoorkeurenResponseFrontend,
   ContactgegevenType,
@@ -38,6 +39,7 @@ import { fetchMyLocations } from '../bag/my-locations.ts';
 import type {
   EmailBericht,
   NotifyClient,
+  SmsBericht,
 } from '../notifynl/notifynl-client.ts';
 import type { SjabloonNaam } from '../notifynl/notifynl-sjablonen.ts';
 
@@ -53,6 +55,22 @@ async function stuurBevestigingsmail(
   } catch (fout) {
     logger.error(
       `Bevestigingsmail (sjabloon ${sjabloon}) versturen mislukt: ${fout instanceof Error ? fout.message : 'onbekende fout'}`
+    );
+  }
+}
+
+// Hetzelfde als bij de bevestigingsmail: een mislukte sms maakt de al opgeslagen voorkeur niet ongedaan.
+// Alleen het sjabloon en de foutmelding van de client worden gelogd, nooit het telefoonnummer.
+async function stuurBevestigingssms(
+  notifyClient: NotifyClient,
+  sjabloon: SjabloonNaam,
+  bericht: SmsBericht
+): Promise<void> {
+  try {
+    await notifyClient.verstuurSms(sjabloon, bericht);
+  } catch (fout) {
+    logger.error(
+      `Bevestigingssms (sjabloon ${sjabloon}) versturen mislukt: ${fout instanceof Error ? fout.message : 'onbekende fout'}`
     );
   }
 }
@@ -394,6 +412,21 @@ export async function setZaakKanaalVoorkeur(
     return apiErrorResult('Voer een geldig e-mailadres in', null, 400);
   }
 
+  // Sms-story, AC2: een ongeldig telefoonnummer geeft een duidelijke foutmelding, vóór er iets wordt
+  // opgeslagen of verstuurd. NotifyNL krijgt het nummer internationaal (+316...).
+  const telefoonnummer =
+    kanaal === ContactgegevenTypes.Telefoonnummer
+      ? normalizeTelefoonnummer(value)
+      : null;
+
+  if (telefoonnummer && telefoonnummer.status !== 'OK') {
+    return apiErrorResult(
+      'Voer een geldig Nederlands mobiel telefoonnummer in',
+      null,
+      400
+    );
+  }
+
   const referentie = getValidZaakReferentie(config, zaakIdentificatie);
 
   if (!referentie) {
@@ -451,6 +484,15 @@ export async function setZaakKanaalVoorkeur(
   if (kanaal === ContactgegevenTypes.Email && notifyClient) {
     await stuurBevestigingsmail(notifyClient, 'zaakvoorkeurEmail', {
       emailAdres: value,
+      personalisation: { zaak: zaakIdentificatie },
+    });
+  }
+
+  // Sms-story: bij het kanaal Telefoonnummer gaat de bevestiging per sms, met hetzelfde gedrag als de mail:
+  // een mislukte sms wordt alleen gelogd en maakt de opgeslagen voorkeur niet ongedaan.
+  if (telefoonnummer?.content && notifyClient) {
+    await stuurBevestigingssms(notifyClient, 'zaakvoorkeurSms', {
+      telefoonnummer: telefoonnummer.content,
       personalisation: { zaak: zaakIdentificatie },
     });
   }

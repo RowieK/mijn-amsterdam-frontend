@@ -85,6 +85,7 @@ export function getAmsterdamKlantcontactConfig(): GemeenteKlantcontactConfig {
     },
     openZaak: getOpenZaakConfig(),
     notifyNl: getNotifyNlConfig(),
+    verificatie: { secret: getFromEnv('BFF_VERIFICATION_SECRET', false) },
     zaakVoorkeur: {
       referentie: zaakIdentificatieAlsReferentie,
       kanalen: ['Email', 'Telefoonnummer'],

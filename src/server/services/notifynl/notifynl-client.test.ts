@@ -1,9 +1,11 @@
 import { remoteApiHost } from '../../../testing/setup.ts';
 import { remoteApi } from '../../../testing/utils.ts';
 import {
+  createNotifyNlClient,
   type VerstuurConfig,
   NotifyVerzendFout,
   verstuurEmail,
+  verstuurSms,
 } from './notifynl-client.ts';
 
 // Verzonnen waarden, dit is niet de echte sleutel.
@@ -83,5 +85,97 @@ describe('verstuurEmail', () => {
     await expect(
       verstuurEmail(config, bericht, { wachttijdMs: 0, maxPogingen: 1 })
     ).rejects.toThrow(NotifyVerzendFout);
+  });
+});
+
+const SMS_PAD = '/v2/notifications/sms';
+
+const smsBericht = {
+  telefoonnummer: '+31612345678',
+  personalisation: { zaak: 'Z-24-2238078' },
+};
+
+describe('verstuurSms', () => {
+  test('stuurt template, telefoonnummer en personalisatie naar het sms-pad en geeft het id terug', async () => {
+    remoteApi
+      .post(SMS_PAD, {
+        phone_number: '+31612345678',
+        template_id: 'template-1',
+        personalisation: { zaak: 'Z-24-2238078' },
+      })
+      .matchHeader('authorization', /^Bearer .+\..+\..+$/)
+      .reply(201, { id: 'sms-1' });
+
+    const resultaat = await verstuurSms(config, smsBericht, {
+      wachttijdMs: 0,
+    });
+
+    expect(resultaat).toEqual({ id: 'sms-1' });
+  });
+
+  test('probeert opnieuw na een 5xx en geeft bij succes alsnog het id terug', async () => {
+    remoteApi.post(SMS_PAD).reply(503);
+    remoteApi.post(SMS_PAD).reply(201, { id: 'sms-2' });
+
+    const resultaat = await verstuurSms(config, smsBericht, {
+      wachttijdMs: 0,
+    });
+
+    expect(resultaat).toEqual({ id: 'sms-2' });
+  });
+
+  test('probeert niet opnieuw bij een ongeldig telefoonnummer (400) en noemt het nummer niet in de fout', async () => {
+    // Slechts één interceptor: bij een herhaling zou de test met een andere foutmelding falen.
+    remoteApi.post(SMS_PAD).reply(400, {
+      errors: [
+        { error: 'ValidationError', message: 'phone_number Not a valid number' },
+      ],
+    });
+
+    const fout = await verstuurSms(config, smsBericht, {
+      wachttijdMs: 0,
+    }).catch((e: unknown) => e);
+
+    expect(fout).toBeInstanceOf(NotifyVerzendFout);
+    expect((fout as NotifyVerzendFout).status).toBe(400);
+    expect((fout as NotifyVerzendFout).message).toMatch(/Not a valid number/);
+    expect((fout as NotifyVerzendFout).message).not.toContain('612345678');
+  });
+});
+
+describe('createNotifyNlClient', () => {
+  const sjablonen = {
+    zaakvoorkeurEmail: 'e0e0e0e0-0000-4000-8000-000000000001',
+    zaakvoorkeurSms: 'a0a0a0a0-0000-4000-8000-000000000002',
+  };
+
+  test('verstuurSms gebruikt het template-id van het sms-sjabloon', async () => {
+    const client = createNotifyNlClient(
+      { baseUrl: remoteApiHost, apiKey: API_KEY },
+      sjablonen
+    );
+
+    remoteApi
+      .post(SMS_PAD, {
+        phone_number: '+31612345678',
+        template_id: sjablonen.zaakvoorkeurSms,
+        personalisation: { zaak: 'Z-24-2238078' },
+      })
+      .reply(201, { id: 'sms-3' });
+
+    await expect(
+      client.verstuurSms('zaakvoorkeurSms', smsBericht)
+    ).resolves.toEqual({ id: 'sms-3' });
+  });
+
+  test('geeft een duidelijke fout als het template-id van het sjabloon ontbreekt', () => {
+    const client = createNotifyNlClient(
+      { baseUrl: remoteApiHost, apiKey: API_KEY },
+      {}
+    );
+
+    expect(() => client.verstuurSms('zaakvoorkeurSms', smsBericht)).toThrow(
+      /BFF_NOTIFYNL_TEMPLATE_ZAAKVOORKEUR_SMS ontbreekt/
+    );
   });
 });

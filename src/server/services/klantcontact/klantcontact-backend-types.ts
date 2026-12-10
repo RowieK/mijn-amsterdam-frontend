@@ -31,6 +31,10 @@ export type GemeenteKlantcontactConfig = {
   // Voor de bevestigingsmail bij een zaakvoorkeur (story #79), met per gebeurtenis een eigen sjabloon (story #82).
   // Zonder deze instelling wordt er geen mail verstuurd, ook niet als het gekozen kanaal Email is.
   notifyNl?: NotifyConfig & { sjablonen: Sjablonen };
+  // Voor de verificatie van een telefoonnummer: de BFF maakt de code zelf en verstuurt hem met NotifyNL (sjabloon
+  // `verificatieSms`). `secret` is het geheim waarmee de code wordt berekend. Zonder notifyNl of geheim is er geen
+  // verificatie en wordt er geen telefoonnummer toegevoegd.
+  verificatie?: { secret?: string };
   zaakVoorkeur: {
     referentie: ZaakReferentieStrategy;
     kanalen: ZaakKanaal[];

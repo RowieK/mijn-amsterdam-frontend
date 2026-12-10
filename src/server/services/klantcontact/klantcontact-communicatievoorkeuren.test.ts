@@ -79,6 +79,7 @@ function getBackend(overrides: Partial<KlantcontactBackend> = {}) {
 function getNotifyClient(overrides: Partial<NotifyClient> = {}) {
   return {
     verstuurEmail: vi.fn().mockResolvedValue({ id: 'notify-1' }),
+    verstuurSms: vi.fn().mockResolvedValue({ id: 'notify-2' }),
     ...overrides,
   } satisfies NotifyClient;
 }
@@ -536,6 +537,88 @@ describe('setZaakKanaalVoorkeur', () => {
     );
 
     expect(notifyClient.verstuurEmail).not.toHaveBeenCalled();
+  });
+
+  test('stuurt een bevestigingssms via NotifyNL als het kanaal Telefoonnummer is, met het nummer internationaal', async () => {
+    const backend = getBackend();
+    const notifyClient = getNotifyClient();
+
+    await setZaakKanaalVoorkeur(
+      authProfileAndToken,
+      backend,
+      config,
+      { ...payload, kanaal: 'Telefoonnummer', value: '06 12345678' },
+      notifyClient
+    );
+
+    expect(notifyClient.verstuurSms).toHaveBeenCalledTimes(1);
+    expect(notifyClient.verstuurSms).toHaveBeenCalledWith('zaakvoorkeurSms', {
+      telefoonnummer: '+31612345678',
+      personalisation: { zaak: ZAAK },
+    });
+  });
+
+  test('stuurt geen sms als het kanaal Email is', async () => {
+    const backend = getBackend();
+    const notifyClient = getNotifyClient();
+
+    await setZaakKanaalVoorkeur(
+      authProfileAndToken,
+      backend,
+      config,
+      payload,
+      notifyClient
+    );
+
+    expect(notifyClient.verstuurSms).not.toHaveBeenCalled();
+  });
+
+  test('geeft een duidelijke foutmelding bij een ongeldig telefoonnummer, zonder iets op te slaan of te versturen', async () => {
+    const backend = getBackend();
+    const notifyClient = getNotifyClient();
+
+    const result = await setZaakKanaalVoorkeur(
+      authProfileAndToken,
+      backend,
+      config,
+      { ...payload, kanaal: 'Telefoonnummer', value: '0201234567' },
+      notifyClient
+    );
+
+    expect(result).toEqual(
+      apiErrorResult(
+        'Voer een geldig Nederlands mobiel telefoonnummer in',
+        null,
+        400
+      )
+    );
+    expect(backend.createContactgegeven).not.toHaveBeenCalled();
+    expect(notifyClient.verstuurSms).not.toHaveBeenCalled();
+  });
+
+  test('geeft toch een succesresultaat als de bevestigingssms mislukt en logt zonder het telefoonnummer', async () => {
+    vi.mocked(logger.error).mockClear();
+    const backend = getBackend();
+    const notifyClient = getNotifyClient({
+      verstuurSms: vi
+        .fn()
+        .mockRejectedValue(new Error('HTTP 400 | ValidationError')),
+    });
+
+    const result = await setZaakKanaalVoorkeur(
+      authProfileAndToken,
+      backend,
+      config,
+      { ...payload, kanaal: 'Telefoonnummer', value: '0612345678' },
+      notifyClient
+    );
+
+    const logged = JSON.stringify(vi.mocked(logger.error).mock.calls);
+
+    expect(result.status).toBe('OK');
+    expect(logger.error).toHaveBeenCalledTimes(1);
+    expect(logged).toContain('zaakvoorkeurSms');
+    expect(logged).not.toContain('612345678');
   });
 
   test('geeft toch een succesresultaat als de bevestigingsmail mislukt', async () => {

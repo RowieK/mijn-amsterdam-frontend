@@ -57,6 +57,13 @@ export type EmailBericht = {
   personalisation: Record<string, string>;
 };
 
+// Het telefoonnummer is internationaal (E.164, bijvoorbeeld +31612345678). Het nummer komt nooit in een
+// foutmelding of log terecht.
+export type SmsBericht = {
+  telefoonnummer: string;
+  personalisation: Record<string, string>;
+};
+
 const TIMEOUT_MS = 15_000;
 
 // NotifyNL antwoordt bij een fout met { status_code, errors: [{ error, message }] }. Daar staat het adres niet in.
@@ -88,20 +95,22 @@ export class NotifyVerzendFout extends Error {
   }
 }
 
-async function verstuurEmailEenmalig(
-  { baseUrl, apiKey, templateId }: VerstuurConfig,
-  { emailAdres, personalisation }: EmailBericht
+const EMAIL_PAD = '/v2/notifications/email';
+const SMS_PAD = '/v2/notifications/sms';
+
+// Eén aanroep naar NotifyNL: de JWT maken en het bericht posten. E-mail en sms gebruiken dezelfde functie
+// en verschillen alleen in het pad en in de velden van de body.
+async function verstuurEenmalig(
+  { baseUrl, apiKey }: NotifyConfig,
+  pad: string,
+  data: Record<string, unknown>
 ): Promise<{ id: string }> {
   const jwt = await maakNotifyJwt(apiKey);
 
   const response = await axios.request({
     method: 'POST',
-    url: joinApiUrl(baseUrl, '/v2/notifications/email'),
-    data: {
-      email_address: emailAdres,
-      template_id: templateId,
-      personalisation,
-    },
+    url: joinApiUrl(baseUrl, pad),
+    data,
     headers: {
       Authorization: `Bearer ${jwt}`,
       Accept: 'application/json',
@@ -136,20 +145,20 @@ function wacht(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export type VerstuurEmailOpties = {
+export type VerstuurOpties = {
   maxPogingen?: number;
   wachttijdMs?: number;
 };
 
 // Probeert bij een tijdelijke storing opnieuw, met een maximum aantal pogingen (story #79, AC3).
-export async function verstuurEmail(
-  config: VerstuurConfig,
-  bericht: EmailBericht,
-  { maxPogingen = 3, wachttijdMs = 250 }: VerstuurEmailOpties = {}
+// Zowel e-mail als sms gebruiken dit, zodat ze zich bij storingen hetzelfde gedragen.
+async function metHerhaling(
+  verstuur: () => Promise<{ id: string }>,
+  { maxPogingen = 3, wachttijdMs = 250 }: VerstuurOpties
 ): Promise<{ id: string }> {
   for (let poging = 1; poging <= maxPogingen; poging++) {
     try {
-      return await verstuurEmailEenmalig(config, bericht);
+      return await verstuur();
     } catch (fout) {
       if (poging === maxPogingen || !isTijdelijkeStoring(fout)) {
         throw fout;
@@ -160,7 +169,41 @@ export async function verstuurEmail(
   }
 
   // Onbereikbaar: de lus eindigt altijd via return of throw. Alleen om TypeScript gerust te stellen.
-  throw new Error('verstuurEmail: geen pogingen gedaan');
+  throw new Error('NotifyNL: geen pogingen gedaan');
+}
+
+export function verstuurEmail(
+  { templateId, ...config }: VerstuurConfig,
+  { emailAdres, personalisation }: EmailBericht,
+  opties: VerstuurOpties = {}
+): Promise<{ id: string }> {
+  return metHerhaling(
+    () =>
+      verstuurEenmalig(config, EMAIL_PAD, {
+        email_address: emailAdres,
+        template_id: templateId,
+        personalisation,
+      }),
+    opties
+  );
+}
+
+// Sms-story: een sms via NotifyNL (/v2/notifications/sms), met dezelfde JWT, dezelfde aanroep en dezelfde
+// herhaling als e-mail. Een ongeldig telefoonnummer geeft een 400 van NotifyNL en wordt niet herhaald.
+export function verstuurSms(
+  { templateId, ...config }: VerstuurConfig,
+  { telefoonnummer, personalisation }: SmsBericht,
+  opties: VerstuurOpties = {}
+): Promise<{ id: string }> {
+  return metHerhaling(
+    () =>
+      verstuurEenmalig(config, SMS_PAD, {
+        phone_number: telefoonnummer,
+        template_id: templateId,
+        personalisation,
+      }),
+    opties
+  );
 }
 
 // De meldingen noemen alleen de naam van de variabele en nooit de waarde.
@@ -187,23 +230,38 @@ export type NotifyClient = {
     sjabloon: SjabloonNaam,
     bericht: EmailBericht
   ) => Promise<{ id: string }>;
+  verstuurSms: (
+    sjabloon: SjabloonNaam,
+    bericht: SmsBericht
+  ) => Promise<{ id: string }>;
 };
 
 export function createNotifyNlClient(
   config: NotifyConfig,
   sjablonen: Sjablonen
 ): NotifyClient {
+  function getTemplateId(sjabloon: SjabloonNaam): string {
+    const templateId = sjablonen[sjabloon];
+
+    if (!templateId) {
+      throw new Error(
+        `Sjabloon ${sjabloon}: ${SJABLONEN[sjabloon].envNaam} ontbreekt of is ongeldig`
+      );
+    }
+
+    return templateId;
+  }
+
   return {
-    verstuurEmail: (sjabloon, bericht) => {
-      const templateId = sjablonen[sjabloon];
-
-      if (!templateId) {
-        throw new Error(
-          `Sjabloon ${sjabloon}: ${SJABLONEN[sjabloon].envNaam} ontbreekt of is ongeldig`
-        );
-      }
-
-      return verstuurEmail({ ...config, templateId }, bericht);
-    },
+    verstuurEmail: (sjabloon, bericht) =>
+      verstuurEmail(
+        { ...config, templateId: getTemplateId(sjabloon) },
+        bericht
+      ),
+    verstuurSms: (sjabloon, bericht) =>
+      verstuurSms(
+        { ...config, templateId: getTemplateId(sjabloon) },
+        bericht
+      ),
   };
 }

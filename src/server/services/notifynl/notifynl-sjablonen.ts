@@ -30,6 +30,10 @@ export const SJABLONEN = {
     kanaal: 'email',
     envNaam: 'BFF_NOTIFYNL_TEMPLATE_CONTACTGEGEVEN_VERWIJDERD_EMAIL',
   },
+  verificatieSms: {
+    kanaal: 'sms',
+    envNaam: 'BFF_NOTIFYNL_TEMPLATE_VERIFICATIE_SMS',
+  },
 } as const;
 
 export type SjabloonNaam = keyof typeof SJABLONEN;
