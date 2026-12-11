@@ -35,6 +35,7 @@
     "zgw:seed": "ts-node ./src/scripts/zgw-testpersoon-seed.ts",
     "zgw:testzaken": "ts-node ./src/scripts/zgw-testzaken.ts",
     "zgw:testzaken-aanmaken": "ts-node ./src/scripts/zgw-testzaken-aanmaken.ts",
+    "zgw:testthemas-aanmaken": "ts-node ./src/scripts/zgw-testthemas-aanmaken.ts",
     "zgw:demo-mail": "ts-node ./src/scripts/zgw-demo-mail.ts",
     "lint": "eslint src --max-warnings 0 --quiet",
     "lint:fix": "eslint src --fix"

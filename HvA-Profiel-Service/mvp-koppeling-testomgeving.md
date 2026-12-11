@@ -106,7 +106,7 @@ pnpm zgw:check --bsn=534730103
 
 Verwacht bij OpenKlant: één contactgegeven, `Email ****@gmail.com (standaard, geverifieerd)`.
 
-Bij OpenZaak toont het script de open zaken van dit BSN per zaaktype: dezelfde thema's als in de tabel op Mijn contact. Met `--zaaktypen` toont het ook alle zaaktypen in de catalogus. De testomgeving kent alleen testzaaktypen (`test`, `test new`, `test zaaktype`), dus op Mijn contact zie je alleen die thema's.
+Bij OpenZaak toont het script de open zaken van dit BSN per zaaktype: dezelfde thema's als in de tabel op Mijn contact. Met `--zaaktypen` toont het ook de definitieve zaaktypen in de catalogus (`test`, `test new`). Er zijn ook concepten met een echte naam, zoals "Parkeervergunning voor bewoners". Zie [testthemas-testomgeving.md](testthemas-testomgeving.md) om die als thema's bij een testpersoon te zetten.
 
 ### 4. Dev-account toevoegen en de BFF herstarten
 
