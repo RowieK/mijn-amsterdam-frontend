@@ -16,7 +16,7 @@ import { remoteApiHost } from '../../../testing/setup.ts';
 import { getAuthProfileAndToken, remoteApi } from '../../../testing/utils.ts';
 import { createNotifyNlClient } from '../notifynl/notifynl-client.ts';
 
-test('bewaart de e-mailvoorkeur in OpenKlant en stuurt één NotifyNL-mail voor het thema', async () => {
+function mockThemaOpslag(aantalOphaalverzoeken: number) {
   const themaId = 'OPENZAAK_ZAKEN_TEST';
   const emailAdres = 'thema@example.org';
   const bsn = '999990019';
@@ -25,7 +25,6 @@ test('bewaart de e-mailvoorkeur in OpenKlant en stuurt één NotifyNL-mail voor 
   const partijId = 'e7598ea9-5fd3-4645-8e45-7d08f28d49eb';
   const partij = { uuid: partijId, url: `${basisUrl}/partijen/${partijId}` };
   const standaardAdresId = '11111111-1111-4111-8111-111111111111';
-  const themaAdresId = '22222222-2222-4222-8222-222222222222';
   const adressen: DigitaalAdresSource[] = [
     {
       uuid: standaardAdresId,
@@ -47,7 +46,7 @@ test('bewaart de e-mailvoorkeur in OpenKlant en stuurt één NotifyNL-mail voor 
     openKlant: { url: `${basisUrl}/`, token: 'test-openklant-token' },
     zaakVoorkeur: {
       referentie: zaakIdentificatieAlsReferentie,
-      kanalen: ['Email'],
+      kanalen: ['Email', 'Telefoonnummer'],
     },
     themaVoorkeurUitOpenZaak: true,
   };
@@ -72,7 +71,7 @@ test('bewaart de e-mailvoorkeur in OpenKlant en stuurt één NotifyNL-mail voor 
       partijIdentificator__codeSoortObjectId: 'bsn',
       expand: 'digitaleAdressen',
     })
-    .times(5)
+    .times(aantalOphaalverzoeken)
     .reply(200, () => ({
       count: 1,
       next: null,
@@ -93,15 +92,45 @@ test('bewaart de e-mailvoorkeur in OpenKlant en stuurt één NotifyNL-mail voor 
         },
       ],
     }));
-  remoteApi.post(`${basispad}/digitaleadressen`).reply(201, (_uri, body) => {
-    const adres = {
-      ...(body as DigitaalAdresPayloadSource),
-      uuid: themaAdresId,
-      url: `${basisUrl}/digitaleadressen/${themaAdresId}`,
-    };
-    adressen.push(adres);
-    return adres;
-  });
+  function mockAdresOpslaan(uuid: string) {
+    remoteApi.post(`${basispad}/digitaleadressen`).reply(201, (_uri, body) => {
+      const adres = {
+        ...(body as DigitaalAdresPayloadSource),
+        uuid,
+        url: `${basisUrl}/digitaleadressen/${uuid}`,
+      };
+      adressen.push(adres);
+      return adres;
+    });
+  }
+
+  return {
+    adressen,
+    authProfileAndToken,
+    basisConfig,
+    basispad,
+    basisUrl,
+    config,
+    emailAdres,
+    mockAdresOpslaan,
+    standaardAdresId,
+    themaId,
+  };
+}
+
+test('bewaart de e-mailvoorkeur in OpenKlant en stuurt één NotifyNL-mail voor het thema', async () => {
+  const {
+    adressen,
+    authProfileAndToken,
+    basisConfig,
+    config,
+    emailAdres,
+    mockAdresOpslaan,
+    standaardAdresId,
+    themaId,
+  } = mockThemaOpslag(5);
+  const themaAdresId = '22222222-2222-4222-8222-222222222222';
+  mockAdresOpslaan(themaAdresId);
 
   const templateId = '33333333-3333-4333-8333-333333333333';
   const notifyClient = createNotifyNlClient(
@@ -178,5 +207,92 @@ test('bewaart de e-mailvoorkeur in OpenKlant en stuurt één NotifyNL-mail voor 
   expect(opgehaaldZonderThema.content).toEqual([
     expect.objectContaining({ id: standaardAdresId, isDefault: true }),
   ]);
+  expect(remoteApi.isDone()).toBe(true);
+});
+
+test('vervangt een e-mailvoorkeur voor een thema door een geverifieerd mobiel nummer', async () => {
+  const {
+    adressen,
+    authProfileAndToken,
+    basisConfig,
+    basispad,
+    basisUrl,
+    config,
+    emailAdres,
+    mockAdresOpslaan,
+    standaardAdresId,
+    themaId,
+  } = mockThemaOpslag(7);
+  const mobielNummer = '06 1234 5678';
+  const standaardMobielId = '22222222-2222-4222-8222-222222222222';
+  const themaEmailId = '33333333-3333-4333-8333-333333333333';
+  const themaSmsId = '44444444-4444-4444-8444-444444444444';
+
+  adressen.push({
+    ...adressen[0],
+    uuid: standaardMobielId,
+    url: `${basisUrl}/digitaleadressen/${standaardMobielId}`,
+    adres: mobielNummer,
+    soortDigitaalAdres: 'telefoonnummer',
+  });
+  mockAdresOpslaan(themaEmailId);
+  mockAdresOpslaan(themaSmsId);
+  remoteApi
+    .delete(`${basispad}/digitaleadressen/${themaEmailId}`)
+    .reply(204, () => {
+      const index = adressen.findIndex(({ uuid }) => uuid === themaEmailId);
+      adressen.splice(index, 1);
+      return '';
+    });
+
+  const backend = createOpenKlantBackend(basisConfig);
+  const opgeslagenEmail = await setThemaKanaalVoorkeur(
+    authProfileAndToken,
+    backend,
+    config,
+    { themaId, kanaal: 'Email', value: emailAdres }
+  );
+  expect(opgeslagenEmail.status).toBe('OK');
+
+  const keuze = {
+    themaId,
+    kanaal: 'Telefoonnummer' as const,
+    value: mobielNummer,
+  };
+  const opgeslagenSms = await setThemaKanaalVoorkeur(
+    authProfileAndToken,
+    backend,
+    config,
+    keuze
+  );
+  expect(opgeslagenSms.status).toBe('OK');
+  expect(adressen.map(({ uuid }) => uuid)).toEqual([
+    standaardAdresId,
+    standaardMobielId,
+    themaSmsId,
+  ]);
+
+  const opnieuwOpgehaald = await createOpenKlantBackend(
+    basisConfig
+  ).fetchContactgegevens(authProfileAndToken, config.themaVoorkeur);
+  expect(getThemaKanaalVoorkeuren(config, opnieuwOpgehaald)).toEqual([
+    {
+      themaId,
+      contactgegeven: expect.objectContaining({
+        id: themaSmsId,
+        type: 'Telefoonnummer',
+        value: '+31612345678',
+        isVerified: true,
+      }),
+    },
+  ]);
+
+  const herhaald = await setThemaKanaalVoorkeur(
+    authProfileAndToken,
+    backend,
+    config,
+    keuze
+  );
+  expect(herhaald).toEqual(opgeslagenSms);
   expect(remoteApi.isDone()).toBe(true);
 });

@@ -320,13 +320,18 @@ export async function setThemaKanaalVoorkeur(
     (contactgegeven) => getThemaId(config, contactgegeven) === themaId
   );
   const [huidigeVoorkeur] = oudeContactgegevens;
+  const vergelijkingswaarde =
+    kanaal === ContactgegevenTypes.Telefoonnummer
+      ? normalizeTelefoonnummer(value).content
+      : value;
 
   // Een herhaald verzoek voor dezelfde geverifieerde keuze levert de opgeslagen voorkeur op.
   if (
     oudeContactgegevens.length === 1 &&
     huidigeVoorkeur.isGeverifieerd &&
     huidigeVoorkeur.type === kanaal &&
-    huidigeVoorkeur.waarde === value
+    (huidigeVoorkeur.waarde === value ||
+      huidigeVoorkeur.waarde === vergelijkingswaarde)
   ) {
     return apiSuccessResult({
       themaId,
