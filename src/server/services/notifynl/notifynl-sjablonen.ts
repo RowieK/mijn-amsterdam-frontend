@@ -18,6 +18,10 @@ export const SJABLONEN = {
     kanaal: 'email',
     envNaam: 'BFF_NOTIFYNL_TEMPLATE_THEMAVOORKEUR_EMAIL',
   },
+  themavoorkeurSms: {
+    kanaal: 'sms',
+    envNaam: 'BFF_NOTIFYNL_TEMPLATE_THEMAVOORKEUR_SMS',
+  },
   themavoorkeurVerwijderdEmail: {
     kanaal: 'email',
     envNaam: 'BFF_NOTIFYNL_TEMPLATE_THEMAVOORKEUR_VERWIJDERD_EMAIL',
