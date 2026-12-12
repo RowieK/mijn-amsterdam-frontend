@@ -21,14 +21,24 @@ vi.mock('./klantcontact-route-handlers.ts', () => {
   };
 });
 
-async function importRouter({ zaakvoorkeuren }: { zaakvoorkeuren: boolean }) {
+async function importRouter({
+  zaakvoorkeuren,
+  themavoorkeuren = false,
+}: {
+  zaakvoorkeuren: boolean;
+  themavoorkeuren?: boolean;
+}) {
   vi.resetModules();
   vi.doMock('./klantcontact-service-config.ts', async (importOriginal) => {
     const actual = await importOriginal<typeof serviceConfig>();
 
     return {
       ...actual,
-      featureToggle: { ...actual.featureToggle, zaakvoorkeuren },
+      featureToggle: {
+        ...actual.featureToggle,
+        zaakvoorkeuren,
+        themavoorkeuren,
+      },
     };
   });
 
@@ -66,8 +76,6 @@ describe('klantcontact-router', () => {
     test.each([
       { route: routes.ZAAKVOORKEUR_SET, handler: 'zaakvoorkeur-set' },
       { route: routes.ZAAKVOORKEUR_DELETE, handler: 'zaakvoorkeur-delete' },
-      { route: routes.THEMAVOORKEUR_SET, handler: 'themavoorkeur-set' },
-      { route: routes.THEMAVOORKEUR_DELETE, handler: 'themavoorkeur-delete' },
     ])('$route is bereikbaar', async ({ route, handler }) => {
       const router = await importRouter({ zaakvoorkeuren: true });
 
@@ -100,5 +108,34 @@ describe('klantcontact-router', () => {
       expect(response.status).toBe(200);
       expect(JSON.parse(response.text)).toEqual({ handler: 'create' });
     });
+  });
+
+  describe('met alleen de toggle KLANT_CONTACT.themavoorkeuren aan', () => {
+    test.each([
+      { route: routes.THEMAVOORKEUR_SET, handler: 'themavoorkeur-set' },
+      { route: routes.THEMAVOORKEUR_DELETE, handler: 'themavoorkeur-delete' },
+    ])('$route is bereikbaar', async ({ route, handler }) => {
+      const router = await importRouter({
+        zaakvoorkeuren: false,
+        themavoorkeuren: true,
+      });
+
+      const response = await postToRouter(router, route);
+
+      expect(response.status).toBe(200);
+      expect(JSON.parse(response.text)).toEqual({ handler });
+    });
+
+    test.each([routes.ZAAKVOORKEUR_SET, routes.ZAAKVOORKEUR_DELETE])(
+      '%s is niet bereikbaar',
+      async (route) => {
+        const router = await importRouter({
+          zaakvoorkeuren: false,
+          themavoorkeuren: true,
+        });
+
+        expect((await postToRouter(router, route)).status).toBe(404);
+      }
+    );
   });
 });

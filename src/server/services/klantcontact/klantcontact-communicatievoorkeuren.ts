@@ -1,4 +1,3 @@
-import { logger } from '../../logging.ts';
 import type {
   GemeenteKlantcontactConfig,
   KlantcontactBackend,
@@ -16,7 +15,6 @@ import {
   isZaakContactgegeven,
   withoutThemaContactgegevens,
 } from './klantcontact-helpers.ts';
-import { normalizeTelefoonnummer } from './klantcontact-profieldienst.ts';
 import type {
   CommunicatievoorkeurenResponseFrontend,
   ContactgegevenType,
@@ -25,7 +23,11 @@ import type {
   ZaakKanaalVoorkeurFrontend,
   ZaakKanaalVoorkeurPayloadFrontend,
 } from './klantcontact-profieldienst-types.ts';
-import { featureToggle } from './klantcontact-service-config.ts';
+import { normalizeTelefoonnummer } from './klantcontact-profieldienst.ts';
+import {
+  featureToggle,
+  getKlantcontactConfigVoorZaken,
+} from './klantcontact-service-config.ts';
 import { validateThemaKeuze } from './klantcontact-thema-voorkeur.ts';
 import {
   apiErrorResult,
@@ -35,6 +37,7 @@ import {
 } from '../../../universal/helpers/api.ts';
 import { getFullAddress } from '../../../universal/helpers/brp.ts';
 import type { AuthProfileAndToken } from '../../auth/auth-types.ts';
+import { logger } from '../../logging.ts';
 import { fetchMyLocations } from '../bag/my-locations.ts';
 import type {
   EmailBericht,
@@ -119,7 +122,8 @@ export async function meldContactgegevenWijziging(
       !isZaakContactgegeven(contactgegeven) &&
       !getThemaId(config, contactgegeven)
   );
-  const ontvanger = ontvangers.find(({ isDefault }) => isDefault) ?? ontvangers[0];
+  const ontvanger =
+    ontvangers.find(({ isDefault }) => isDefault) ?? ontvangers[0];
 
   if (!ontvanger) {
     return;
@@ -152,24 +156,38 @@ export const ContactgegevenTypeValues = Object.values(
 export async function fetchCommunicatievoorkeuren(
   authProfileAndToken: AuthProfileAndToken,
   backend: ProfielserviceBackend,
-  config?: GemeenteKlantcontactConfig
+  basisConfig?: GemeenteKlantcontactConfig
 ): Promise<ApiResponse<CommunicatievoorkeurenResponseFrontend>> {
   if (!featureToggle.communicatievoorkeuren) {
     return apiPostponeResult(null);
   }
+
+  const leesThemasUitOpenZaak =
+    featureToggle.themavoorkeuren && basisConfig?.themaVoorkeurUitOpenZaak;
+  const zakenPromise =
+    featureToggle.zaakvoorkeuren || leesThemasUitOpenZaak
+      ? backend.fetchZaken(authProfileAndToken)
+      : Promise.resolve(apiSuccessResult([]));
+  const configPromise = leesThemasUitOpenZaak
+    ? zakenPromise.then(({ content }) =>
+        getKlantcontactConfigVoorZaken(basisConfig, content ?? [])
+      )
+    : Promise.resolve(basisConfig);
 
   const [
     locationsResponse,
     contactgegevens,
     dienstverlenerResponse,
     zakenResponse,
+    config,
   ] = await Promise.all([
     fetchMyLocations(authProfileAndToken),
-    backend.fetchContactgegevens(authProfileAndToken),
+    configPromise.then((config) =>
+      backend.fetchContactgegevens(authProfileAndToken, config?.themaVoorkeur)
+    ),
     backend.fetchDienstverlener(authProfileAndToken),
-    featureToggle.zaakvoorkeuren
-      ? backend.fetchZaken(authProfileAndToken)
-      : apiSuccessResult([]),
+    zakenPromise,
+    configPromise,
   ]);
 
   if (
@@ -242,7 +260,9 @@ export async function fetchCommunicatievoorkeuren(
       standaardBron,
       ContactgegevenTypes.Email
     ),
-    zaakKanaalVoorkeuren: getZaakKanaalVoorkeuren(contactgegevens),
+    zaakKanaalVoorkeuren: featureToggle.zaakvoorkeuren
+      ? getZaakKanaalVoorkeuren(contactgegevens)
+      : [],
     themaKanaalVoorkeuren: config
       ? getThemaKanaalVoorkeuren(config, contactgegevens)
       : [],
@@ -288,8 +308,10 @@ export async function setThemaKanaalVoorkeur(
     return apiErrorResult('Kanaal is niet toegestaan voor dit thema', null);
   }
 
-  const contactgegevens =
-    await backend.fetchContactgegevens(authProfileAndToken);
+  const contactgegevens = await backend.fetchContactgegevens(
+    authProfileAndToken,
+    config.themaVoorkeur
+  );
 
   if (contactgegevens.status !== 'OK') {
     return apiErrorResult('Ophalen van de contactgegevens mislukt', null);
@@ -349,8 +371,10 @@ export async function deleteThemaKanaalVoorkeur(
     return apiErrorResult('Onbekend thema', null);
   }
 
-  const contactgegevens =
-    await backend.fetchContactgegevens(authProfileAndToken);
+  const contactgegevens = await backend.fetchContactgegevens(
+    authProfileAndToken,
+    config.themaVoorkeur
+  );
 
   if (contactgegevens.status !== 'OK') {
     return apiErrorResult('Ophalen van de contactgegevens mislukt', null);

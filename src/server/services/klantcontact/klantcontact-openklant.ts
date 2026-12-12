@@ -255,7 +255,7 @@ export async function fetchPartij(
 async function fetchContactgegevens(
   config: OpenKlantConfig,
   authProfileAndToken: AuthProfileAndToken,
-  dienstPerThemaReferentie: ReadonlyMap<string, string>
+  themaVoorkeur: GemeenteKlantcontactConfig['themaVoorkeur']
 ): Promise<ApiResponse<ContactgegevenSource[]>> {
   const partij = await fetchPartij(config, authProfileAndToken);
 
@@ -272,6 +272,12 @@ async function fetchContactgegevens(
     identificatieType: getIdentificatieType(profile.profileType),
     identificatieNummer: profile.id,
   };
+  const dienstPerThemaReferentie = new Map(
+    Object.values(themaVoorkeur?.scopes ?? {}).map((scope) => [
+      getThemaReferentie(scope),
+      scope.dienstNaam,
+    ])
+  );
   const contactgegevens = getDigitaleAdressen(partij.content)
     .map((digitaalAdres) => {
       const contactgegeven = toContactgegevenSource(digitaalAdres);
@@ -576,20 +582,9 @@ export function createOpenKlantBackend(
     notifyClient,
     secret: verificatieConfig?.secret,
   });
-  const dienstPerThemaReferentie = new Map(
-    Object.values(themaVoorkeur?.scopes ?? {}).map((scope) => [
-      getThemaReferentie(scope),
-      scope.dienstNaam,
-    ])
-  );
-
   return {
-    fetchContactgegevens: (authProfileAndToken) =>
-      fetchContactgegevens(
-        openKlant,
-        authProfileAndToken,
-        dienstPerThemaReferentie
-      ),
+    fetchContactgegevens: (authProfileAndToken, voorkeur = themaVoorkeur) =>
+      fetchContactgegevens(openKlant, authProfileAndToken, voorkeur),
     createContactgegeven: (
       authProfileAndToken,
       contactgegevenType,
