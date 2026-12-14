@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto';
-
 import { HttpStatusCode } from 'axios';
 
 import type {
@@ -10,7 +8,6 @@ import type {
 } from './klantcontact-backend-types.ts';
 import {
   fetchZaakVoorkeurZaken,
-  getIdentificatieType,
   transformContactgegevenSource,
 } from './klantcontact-helpers.ts';
 import type {
@@ -19,7 +16,6 @@ import type {
   PartijSource,
 } from './klantcontact-openklant-types.ts';
 import type {
-  ContactGegevenScopeSource,
   ContactgegevenFrontend,
   ContactgegevenSource,
   ContactgegevenType,
@@ -51,22 +47,6 @@ type OpenKlantConfig = NonNullable<GemeenteKlantcontactConfig['openKlant']>;
 type ConfiguredOpenKlantConfig = { url: string; token: string };
 
 const DEFAULT_DIENSTVERLENER = 'openklant';
-const THEMA_REFERENTIE_PREFIX = 'THEMA_';
-const THEMA_REFERENTIE_PATTERN = new RegExp(
-  `^${THEMA_REFERENTIE_PREFIX}[A-Za-z0-9_-]{43}$`
-);
-
-// OpenKlant bewaart de scope in de referentie. Met de base64url-hash past elk zaaktype binnen de limiet van 50 tekens.
-function getThemaReferentie({
-  dienstverlenerNaam,
-  dienstNaam,
-}: ContactGegevenScopeSource): string {
-  const hash = createHash('sha256')
-    .update(JSON.stringify([dienstverlenerNaam, dienstNaam]))
-    .digest('base64url');
-
-  return `${THEMA_REFERENTIE_PREFIX}${hash}`;
-}
 
 // Hoe Open Klant een BSN of KVK-nummer van een partij vastlegt (`partijIdentificatoren`).
 const PARTIJ_IDENTIFICATOR_BY_PROFILE_TYPE: Record<
@@ -254,8 +234,7 @@ export async function fetchPartij(
 
 async function fetchContactgegevens(
   config: OpenKlantConfig,
-  authProfileAndToken: AuthProfileAndToken,
-  dienstPerThemaReferentie: ReadonlyMap<string, string>
+  authProfileAndToken: AuthProfileAndToken
 ): Promise<ApiResponse<ContactgegevenSource[]>> {
   const partij = await fetchPartij(config, authProfileAndToken);
 
@@ -267,41 +246,11 @@ async function fetchContactgegevens(
     return apiSuccessResult([]);
   }
 
-  const { profile } = authProfileAndToken;
-  const partijIdentificatie = {
-    identificatieType: getIdentificatieType(profile.profileType),
-    identificatieNummer: profile.id,
-  };
-  const contactgegevens = getDigitaleAdressen(partij.content)
-    .map((digitaalAdres) => {
-      const contactgegeven = toContactgegevenSource(digitaalAdres);
-      const referentie = contactgegeven?.referentie;
-
-      if (!referentie || !THEMA_REFERENTIE_PATTERN.test(referentie)) {
-        return contactgegeven;
-      }
-
-      const dienstNaam = dienstPerThemaReferentie.get(referentie);
-
-      // Een uitgeschakeld thema verschijnt ook niet tussen de standaard- of zaakadressen.
-      if (!dienstNaam) {
-        return null;
-      }
-
-      return {
-        ...contactgegeven,
-        referentie: null,
-        scopes: [
-          {
-            partij: partijIdentificatie,
-            dienst: { id: dienstNaam, beschrijving: dienstNaam },
-          },
-        ],
-      };
-    })
-    .filter((contactgegeven) => contactgegeven !== null);
-
-  return apiSuccessResult(contactgegevens);
+  return apiSuccessResult(
+    getDigitaleAdressen(partij.content)
+      .map(toContactgegevenSource)
+      .filter((contactgegeven) => contactgegeven !== null)
+  );
 }
 
 // Open Klant kent geen verificatie van een adres, alleen een `verificatieDatum`. Een zaakadres met dezelfde waarde
@@ -314,7 +263,7 @@ async function createContactgegeven(
   authProfileAndToken: AuthProfileAndToken,
   contactgegevenType: ContactgegevenType,
   contactgegevenWaarde: string,
-  { referentie, scope, isDefault = true }: CreateContactgegevenOptions = {}
+  { referentie, isDefault = true }: CreateContactgegevenOptions = {}
 ): Promise<ApiResponse<ContactgegevenFrontend>> {
   if (!isConfigured(config)) {
     return notConfiguredResult();
@@ -379,13 +328,12 @@ async function createContactgegeven(
     }
   }
 
-  const adresReferentie = scope ? getThemaReferentie(scope) : referentie;
   const payload: DigitaalAdresPayloadSource = {
     verstrektDoorPartij: { uuid: partij.content.uuid, url: partij.content.url },
     adres: adres.content,
     soortDigitaalAdres,
-    isStandaardAdres: isDefault && !scope,
-    ...(adresReferentie && { referentie: adresReferentie }),
+    isStandaardAdres: isDefault,
+    ...(referentie && { referentie }),
     ...(geverifieerdAdres?.verificatieDatum && {
       verificatieDatum: geverifieerdAdres.verificatieDatum,
     }),
@@ -570,7 +518,6 @@ export function createOpenKlantBackend(
   {
     openKlant = {},
     openZaak = {},
-    themaVoorkeur,
     notifyNl,
     verificatie: verificatieConfig,
   }: GemeenteKlantcontactConfig,
@@ -582,20 +529,10 @@ export function createOpenKlantBackend(
     notifyClient,
     secret: verificatieConfig?.secret,
   });
-  const dienstPerThemaReferentie = new Map(
-    Object.values(themaVoorkeur?.scopes ?? {}).map((scope) => [
-      getThemaReferentie(scope),
-      scope.dienstNaam,
-    ])
-  );
 
   return {
     fetchContactgegevens: (authProfileAndToken) =>
-      fetchContactgegevens(
-        openKlant,
-        authProfileAndToken,
-        dienstPerThemaReferentie
-      ),
+      fetchContactgegevens(openKlant, authProfileAndToken),
     createContactgegeven: (
       authProfileAndToken,
       contactgegevenType,
