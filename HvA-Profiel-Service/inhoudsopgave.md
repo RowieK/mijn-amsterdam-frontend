@@ -8,6 +8,7 @@
 | [wireframe_2.png](wireframe_2.png) | Wireframe 2 |
 | [omc.md](omc.md) | OMC-scenario "Zaak aangemaakt" met de aansluiting van de profielservice: besluit OpenKlant uitbreiden en sequence diagram |
 | [mvp-koppeling-testomgeving.md](mvp-koppeling-testomgeving.md) | MVP-koppeling met de testomgeving: testgegevens, stappenplan om te reproduceren en aandachtspunten |
+| [testthemas-testomgeving.md](testthemas-testomgeving.md) | Realistische thema's voor een testpersoon: stappen, code voor ophalen, veranderen en toevoegen, en de zaaktypen voor de whitelist van de OMC |
 
 ## Diagrammen
 
@@ -35,3 +36,4 @@
 - `src/scripts/zgw-koppelingen-check.ts`: koppelingen testen met `pnpm zgw:check`
 - `src/scripts/zgw-testzaken.ts`: testpersonen zoeken met `pnpm zgw:testzaken`
 - `src/scripts/zgw-testpersoon-seed.ts`: een testpersoon in OpenKlant klaarzetten met `pnpm zgw:seed`
+- `src/scripts/zgw-testthemas-aanmaken.ts`: thema's met een echte naam (zaaktypen en zaken in OpenZaak) voor een testpersoon met `pnpm zgw:testthemas-aanmaken`
