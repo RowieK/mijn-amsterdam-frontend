@@ -11,7 +11,8 @@ import type { AuthProfileAndToken } from '../../auth/auth-types.ts';
 import { logger } from '../../logging.ts';
 import type { NotifyClient } from '../notifynl/notifynl-client.ts';
 
-// Verificatie van een telefoonnummer met een code die de BFF zelf maakt en met NotifyNL per sms verstuurt.
+// Verificatie van een telefoonnummer of e-mailadres met een code die de BFF zelf maakt en met NotifyNL per sms of
+// e-mail verstuurt.
 // De code is een HMAC van de gebruiker, het nummer en een tijdvenster, dus er wordt geen code opgeslagen en er is
 // geen database nodig. Alleen het aantal pogingen wordt in het geheugen van deze server bijgehouden.
 
@@ -22,25 +23,30 @@ const BLOKKADE_MS = 15 * 60 * 1000;
 const MAX_CODES_PER_UUR = 3;
 const UUR_MS = 60 * 60 * 1000;
 
+export type VerificatieKanaal = 'sms' | 'email';
+
+// Het adres is een telefoonnummer (E.164) of een e-mailadres. Zonder kanaal gaat de code per sms.
 export type VerificatieDienst = {
   stuurCode: (
     authProfileAndToken: AuthProfileAndToken,
-    telefoonnummer: string
+    adres: string,
+    kanaal?: VerificatieKanaal
   ) => Promise<ApiResponse<null>>;
   controleerCode: (
     authProfileAndToken: AuthProfileAndToken,
-    telefoonnummer: string,
+    adres: string,
     code: string
   ) => ApiResponse<{ verified: boolean }>;
 };
 
 type PogingenStand = { fouten: number; geblokkeerdTot: number };
 
+// Een e-mailadres is niet hoofdlettergevoelig: Mokum@example.org en mokum@example.org krijgen dezelfde code.
 function getSleutel(
   authProfileAndToken: AuthProfileAndToken,
-  telefoonnummer: string
+  adres: string
 ): string {
-  return `${authProfileAndToken.profile.id}:${telefoonnummer}`;
+  return `${authProfileAndToken.profile.id}:${adres.trim().toLowerCase()}`;
 }
 
 // 6 cijfers uit een HMAC. Dezelfde gebruiker, hetzelfde nummer en hetzelfde venster geven dezelfde code.
@@ -75,7 +81,7 @@ export function notConfiguredResult() {
 }
 
 // Zonder client of geheim is er geen verificatie (fail closed). Het geheim of de code komt nooit in een log of
-// foutmelding, en het telefoonnummer ook niet.
+// foutmelding, en het telefoonnummer of e-mailadres ook niet.
 export function createVerificatieDienst({
   notifyClient,
   secret,
@@ -94,8 +100,8 @@ export function createVerificatieDienst({
   const verstuurd = new Map<string, number[]>();
 
   return {
-    async stuurCode(authProfileAndToken, telefoonnummer) {
-      const sleutel = getSleutel(authProfileAndToken, telefoonnummer);
+    async stuurCode(authProfileAndToken, adres, kanaal = 'sms') {
+      const sleutel = getSleutel(authProfileAndToken, adres);
       const nu = now();
       const recent = (verstuurd.get(sleutel) ?? []).filter(
         (tijd) => nu - tijd < UUR_MS
@@ -118,10 +124,17 @@ export function createVerificatieDienst({
       );
 
       try {
-        await notifyClient.verstuurSms('verificatieSms', {
-          telefoonnummer,
-          personalisation: { code },
-        });
+        if (kanaal === 'email') {
+          await notifyClient.verstuurEmail('verificatieEmail', {
+            emailAdres: adres,
+            personalisation: { code },
+          });
+        } else {
+          await notifyClient.verstuurSms('verificatieSms', {
+            telefoonnummer: adres,
+            personalisation: { code },
+          });
+        }
       } catch (fout) {
         logger.error(
           `Verificatiecode versturen mislukt: ${fout instanceof Error ? fout.message : 'onbekende fout'}`
@@ -139,8 +152,8 @@ export function createVerificatieDienst({
       return apiSuccessResult(null);
     },
 
-    controleerCode(authProfileAndToken, telefoonnummer, code) {
-      const sleutel = getSleutel(authProfileAndToken, telefoonnummer);
+    controleerCode(authProfileAndToken, adres, code) {
+      const sleutel = getSleutel(authProfileAndToken, adres);
       const nu = now();
       const stand = pogingen.get(sleutel) ?? { fouten: 0, geblokkeerdTot: 0 };
 

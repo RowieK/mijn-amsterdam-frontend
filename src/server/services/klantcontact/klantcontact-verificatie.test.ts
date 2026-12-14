@@ -255,3 +255,67 @@ describe('controleerCode', () => {
     }
   });
 });
+
+describe('verificatie per e-mail', () => {
+  const EMAIL = 'Mokum@example.org';
+
+  function getEmailCode(
+    notifyClient: ReturnType<typeof getNotifyClient>,
+    index = 0
+  ) {
+    return notifyClient.verstuurEmail.mock.calls[index][1].personalisation.code;
+  }
+
+  test('verstuurt een e-mail met het sjabloon verificatieEmail en geen sms', async () => {
+    const notifyClient = getNotifyClient();
+    const dienst = createVerificatieDienst({
+      notifyClient,
+      secret: SECRET,
+    })!;
+
+    const response = await dienst.stuurCode(getAuth(), EMAIL, 'email');
+
+    expect(response).toEqual({ status: 'OK', content: null });
+    expect(notifyClient.verstuurEmail).toHaveBeenCalledWith('verificatieEmail', {
+      emailAdres: EMAIL,
+      personalisation: { code: expect.stringMatching(/^\d{6}$/) },
+    });
+    expect(notifyClient.verstuurSms).not.toHaveBeenCalled();
+  });
+
+  test('accepteert de code uit de e-mail, ook met andere hoofdletters in het adres', async () => {
+    const notifyClient = getNotifyClient();
+    const dienst = createVerificatieDienst({
+      notifyClient,
+      secret: SECRET,
+    })!;
+
+    await dienst.stuurCode(getAuth(), EMAIL, 'email');
+    const code = getEmailCode(notifyClient) as string;
+
+    expect(
+      dienst.controleerCode(getAuth(), 'mokum@example.org ', code)
+    ).toEqual({ status: 'OK', content: { verified: true } });
+    expect(
+      dienst.controleerCode(getAuth(), 'ander@example.org', code)
+    ).toEqual({ status: 'OK', content: { verified: false } });
+  });
+
+  test('geeft een foutresultaat en logt zonder adres of code als NotifyNL de e-mail weigert', async () => {
+    vi.mocked(logger.error).mockClear();
+    const notifyClient = getNotifyClient({
+      verstuurEmail: vi.fn().mockRejectedValue(new Error('HTTP 400 | Fout')),
+    });
+    const dienst = createVerificatieDienst({
+      notifyClient,
+      secret: SECRET,
+    })!;
+
+    const response = await dienst.stuurCode(getAuth(), EMAIL, 'email');
+
+    expect(response).toMatchObject({ status: 'ERROR', code: 502 });
+    expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain(
+      EMAIL
+    );
+  });
+});

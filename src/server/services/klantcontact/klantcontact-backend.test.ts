@@ -37,15 +37,15 @@ describe('createKlantcontactBackend', () => {
     code: '123456',
   } as const;
 
-  // Open Klant verifieert alleen telefoonnummers en weigert een e-mailadres direct (501). De profielservice doet er een HTTP-aanroep voor,
-  // die in deze test niet is gestubd en dus mislukt zonder 501 te geven.
+  // Open Klant weigert direct met 503 omdat de verificatie in deze test niet is ingesteld. De profielservice doet er een
+  // HTTP-aanroep voor, die in deze test niet is gestubd en dus mislukt zonder 503 te geven.
   test('kiest de Open Klant-backend voor "openklant"', async () => {
     const response = await createKlantcontactBackend(
       'openklant',
       config
     ).verifyContactgegeven(authProfileAndToken, verifyProps);
 
-    expect(response).toMatchObject({ status: 'ERROR', code: 501 });
+    expect(response).toMatchObject({ status: 'ERROR', code: 503 });
   });
 
   test('kiest de profielservice voor "profielservice"', async () => {
@@ -55,7 +55,7 @@ describe('createKlantcontactBackend', () => {
     ).verifyContactgegeven(authProfileAndToken, verifyProps);
 
     expect(response.status).toBe('ERROR');
-    expect(response).not.toMatchObject({ code: 501 });
+    expect(response).not.toMatchObject({ code: 503 });
   });
 
   test('de profielservice-backend heeft Open Zaak voor zaakIsVanGebruiker', async () => {

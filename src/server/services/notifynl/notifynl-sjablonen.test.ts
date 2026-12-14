@@ -10,6 +10,7 @@ const THEMA_VERWIJDERD_EMAIL_ID = '9d262dad-0fcd-4b18-a53a-1fc8503627b8';
 const CONTACT_TOEGEVOEGD_EMAIL_ID = '31fe3de8-1238-4bf9-a7ba-4ea5a4395aea';
 const CONTACT_VERWIJDERD_EMAIL_ID = 'dca0f9e0-fb56-4359-ae56-661dfb02ab88';
 const VERIFICATIE_SMS_ID = '6f0e8c3d-2b41-4a7e-9d15-3c8a7e1b5f20';
+const VERIFICATIE_EMAIL_ID = '2a7d4b91-5e3c-4c68-b0f2-8d1e6a9c3b57';
 
 const volledigeEnv = {
   BFF_NOTIFYNL_TEMPLATE_ZAAKVOORKEUR_EMAIL: EMAIL_ID,
@@ -24,6 +25,7 @@ const volledigeEnv = {
   BFF_NOTIFYNL_TEMPLATE_CONTACTGEGEVEN_VERWIJDERD_EMAIL:
     CONTACT_VERWIJDERD_EMAIL_ID,
   BFF_NOTIFYNL_TEMPLATE_VERIFICATIE_SMS: VERIFICATIE_SMS_ID,
+  BFF_NOTIFYNL_TEMPLATE_VERIFICATIE_EMAIL: VERIFICATIE_EMAIL_ID,
 };
 
 describe('leesSjablonen', () => {
@@ -45,6 +47,7 @@ describe('leesSjablonen', () => {
       CONTACT_VERWIJDERD_EMAIL_ID
     );
     expect(sjablonen.verificatieSms).toBe(VERIFICATIE_SMS_ID);
+    expect(sjablonen.verificatieEmail).toBe(VERIFICATIE_EMAIL_ID);
     expect(problemen).toEqual([]);
   });
 

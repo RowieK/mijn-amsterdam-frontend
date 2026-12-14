@@ -88,6 +88,19 @@ describe('klantcontact-openklant', () => {
   const backend = createOpenKlantBackend(config);
   const authProfileAndToken = getAuth();
 
+  // Een adres dat nog niet geverifieerd is krijgt eerst een code, dus de verificatie moet dan geconfigureerd zijn.
+  function getBackendMetVerificatie(
+    notifyClient: NotifyClient = {
+      verstuurEmail: vi.fn().mockResolvedValue({ id: 'notify-1' }),
+      verstuurSms: vi.fn().mockResolvedValue({ id: 'notify-2' }),
+    }
+  ) {
+    return createOpenKlantBackend(
+      { ...config, verificatie: { secret: 'een-verzonnen-geheim' } },
+      notifyClient
+    );
+  }
+
   describe('getAmsterdamKlantcontactConfig', () => {
     test('leest Open Klant uit de omgeving', () => {
       expect(config.openKlant).toEqual({
@@ -345,7 +358,7 @@ describe('klantcontact-openklant', () => {
       let body: unknown;
       mockCreate((requestBody) => (body = requestBody));
 
-      const response = await backend.createContactgegeven(
+      const response = await getBackendMetVerificatie().createContactgegeven(
         authProfileAndToken,
         'Email',
         'mokum@example.org',
@@ -373,7 +386,7 @@ describe('klantcontact-openklant', () => {
       let body: unknown;
       mockCreate((requestBody) => (body = requestBody));
 
-      await backend.createContactgegeven(
+      await getBackendMetVerificatie().createContactgegeven(
         authProfileAndToken,
         'Email',
         'mokum@example.org'
@@ -418,7 +431,7 @@ describe('klantcontact-openklant', () => {
       let body: unknown;
       mockCreate((requestBody) => (body = requestBody));
 
-      await backend.createContactgegeven(
+      await getBackendMetVerificatie().createContactgegeven(
         authProfileAndToken,
         'Email',
         'mokum@example.org',
@@ -509,7 +522,7 @@ describe('klantcontact-openklant', () => {
       mockPartijen([partij([])]);
       remoteApi.post(`${BASE_PATH}/digitaleadressen`).reply(400, {});
 
-      const response = await backend.createContactgegeven(
+      const response = await getBackendMetVerificatie().createContactgegeven(
         authProfileAndToken,
         'Email',
         'mokum@example.org'
@@ -585,7 +598,7 @@ describe('klantcontact-openklant', () => {
   });
 
   describe('verifyContactgegeven', () => {
-    test('wordt niet ondersteund en doet geen aanroep', async () => {
+    test('geeft 503 en doet geen aanroep zonder verificatie-instellingen', async () => {
       const response = await backend.verifyContactgegeven(authProfileAndToken, {
         type: 'Email',
         value: 'mokum@example.org',
@@ -595,7 +608,7 @@ describe('klantcontact-openklant', () => {
       expect(response).toMatchObject({
         status: 'ERROR',
         content: null,
-        code: 501,
+        code: 503,
       });
     });
   });
@@ -676,13 +689,6 @@ describe('klantcontact-openklant', () => {
         verstuurEmail: vi.fn().mockResolvedValue({ id: 'notify-1' }),
         verstuurSms: vi.fn().mockResolvedValue({ id: 'notify-2' }),
       } satisfies NotifyClient;
-    }
-
-    function getBackendMetVerificatie(notifyClient: NotifyClient) {
-      return createOpenKlantBackend(
-        { ...config, verificatie: { secret: 'een-verzonnen-geheim' } },
-        notifyClient
-      );
     }
 
     function getVerstuurdeCode(notifyClient: ReturnType<typeof getNotifyClient>) {
@@ -798,7 +804,7 @@ describe('klantcontact-openklant', () => {
       expect(notifyClient.verstuurSms).not.toHaveBeenCalled();
     });
 
-    test('stuurt geen sms voor een e-mailadres', async () => {
+    test('stuurt een e-mail en geen sms voor een e-mailadres', async () => {
       const notifyClient = getNotifyClient();
       mockPartijen([partij([])]);
       mockCreateOnbevestigd();
@@ -810,6 +816,13 @@ describe('klantcontact-openklant', () => {
       );
 
       expect(notifyClient.verstuurSms).not.toHaveBeenCalled();
+      expect(notifyClient.verstuurEmail).toHaveBeenCalledWith(
+        'verificatieEmail',
+        {
+          emailAdres: 'mokum@example.org',
+          personalisation: { code: expect.stringMatching(/^\d{6}$/) },
+        }
+      );
     });
 
     test('zet de verificatieDatum van het adres bij een juiste code', async () => {
@@ -905,6 +918,122 @@ describe('klantcontact-openklant', () => {
         content: null,
         code: 503,
       });
+    });
+  });
+
+  describe('e-mailadres verifiëren met een code per e-mail', () => {
+    const ADRES_UUID = '55555555-5555-4555-8555-555555555555';
+    const EMAIL = 'mokum@example.org';
+
+    function getNotifyClient() {
+      return {
+        verstuurEmail: vi.fn().mockResolvedValue({ id: 'notify-1' }),
+        verstuurSms: vi.fn().mockResolvedValue({ id: 'notify-2' }),
+      } satisfies NotifyClient;
+    }
+
+    function onbevestigdEmailadres(adres = EMAIL) {
+      return digitaalAdres({
+        uuid: ADRES_UUID,
+        adres,
+        verificatieDatum: null,
+      });
+    }
+
+    async function stuurCodeNaarEmail(
+      notifyClient: ReturnType<typeof getNotifyClient>
+    ) {
+      mockPartijen([partij([])]);
+      remoteApi
+        .post(`${BASE_PATH}/digitaleadressen`)
+        .reply(201, onbevestigdEmailadres());
+
+      await getBackendMetVerificatie(notifyClient).createContactgegeven(
+        authProfileAndToken,
+        'Email',
+        EMAIL
+      );
+
+      return notifyClient.verstuurEmail.mock.calls[0][1].personalisation.code;
+    }
+
+    test('zet de verificatieDatum van het adres bij een juiste code, ook met andere hoofdletters', async () => {
+      const notifyClient = getNotifyClient();
+      const code = await stuurCodeNaarEmail(notifyClient);
+
+      mockPartijen([partij([onbevestigdEmailadres('Mokum@Example.org')])]);
+      let body: unknown;
+      remoteApi
+        .patch(`${BASE_PATH}/digitaleadressen/${ADRES_UUID}`, (requestBody) => {
+          body = requestBody;
+          return true;
+        })
+        .reply(200, {});
+
+      const response = await getBackendMetVerificatie(
+        notifyClient
+      ).verifyContactgegeven(authProfileAndToken, {
+        type: 'Email',
+        value: EMAIL,
+        code,
+      });
+
+      expect(response).toEqual({ status: 'OK', content: { verified: true } });
+      expect(body).toEqual({
+        verificatieDatum: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      });
+    });
+
+    test('geeft verified false en past niets aan bij een onjuiste code', async () => {
+      const notifyClient = getNotifyClient();
+      const code = await stuurCodeNaarEmail(notifyClient);
+      const fout = code === '000000' ? '111111' : '000000';
+
+      mockPartijen([partij([onbevestigdEmailadres()])]);
+      const patchMock = remoteApi
+        .patch(`${BASE_PATH}/digitaleadressen/${ADRES_UUID}`)
+        .reply(200, {});
+
+      const response = await getBackendMetVerificatie(
+        notifyClient
+      ).verifyContactgegeven(authProfileAndToken, {
+        type: 'Email',
+        value: EMAIL,
+        code: fout,
+      });
+
+      expect(response).toEqual({ status: 'OK', content: { verified: false } });
+      expect(patchMock.pendingMocks()).toHaveLength(1); // niet aangeroepen
+    });
+
+    test('geeft 404 voor een e-mailadres dat niet bij de partij hoort', async () => {
+      mockPartijen([partij([])]);
+
+      const response = await getBackendMetVerificatie(
+        getNotifyClient()
+      ).verifyContactgegeven(authProfileAndToken, {
+        type: 'Email',
+        value: EMAIL,
+        code: '123456',
+      });
+
+      expect(response).toMatchObject({ status: 'ERROR', code: 404 });
+    });
+
+    test('maakt het adres niet aan als de e-mail niet verstuurd kan worden', async () => {
+      const notifyClient = getNotifyClient();
+      notifyClient.verstuurEmail.mockRejectedValue(new Error('HTTP 400'));
+      mockPartijen([partij([])]);
+      const createMock = remoteApi
+        .post(`${BASE_PATH}/digitaleadressen`)
+        .reply(201, digitaalAdres());
+
+      const response = await getBackendMetVerificatie(
+        notifyClient
+      ).createContactgegeven(authProfileAndToken, 'Email', EMAIL);
+
+      expect(response).toMatchObject({ status: 'ERROR', content: null });
+      expect(createMock.pendingMocks()).toHaveLength(1); // niet aangeroepen
     });
   });
 });

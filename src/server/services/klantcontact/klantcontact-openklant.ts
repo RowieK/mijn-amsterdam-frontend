@@ -312,7 +312,8 @@ async function fetchContactgegevens(
 
 // Open Klant kent geen verificatie van een adres, alleen een `verificatieDatum`. Een zaakadres met dezelfde waarde
 // als een al geverifieerd adres van dezelfde partij erft die datum. Anders is het nieuwe adres ongeverifieerd.
-// Bij een telefoonnummer dat nog niet geverifieerd is, wordt eerst een sms met een code verstuurd (zie verifyContactgegeven).
+// Bij een telefoonnummer of e-mailadres dat nog niet geverifieerd is, wordt eerst een code per sms of e-mail
+// verstuurd (zie verifyContactgegeven).
 async function createContactgegeven(
   config: OpenKlantConfig,
   verificatie: VerificatieDienst | null,
@@ -366,16 +367,17 @@ async function createContactgegeven(
         digitaalAdres.adres === contactgegevenWaarde)
   );
 
-  // Een telefoonnummer dat nog niet geverifieerd is krijgt eerst een sms met een code. Lukt dat niet, of is
+  // Een adres dat nog niet geverifieerd is krijgt eerst een code (sms of e-mail). Lukt dat niet, of is
   // verificatie niet geconfigureerd, dan wordt er geen adres aangemaakt.
-  if (contactgegevenType === 'Telefoonnummer' && !geverifieerdAdres) {
+  if (!geverifieerdAdres) {
     if (!verificatie) {
       return verificatieNotConfiguredResult();
     }
 
     const codeVerstuurd = await verificatie.stuurCode(
       authProfileAndToken,
-      adres.content
+      adres.content,
+      contactgegevenType === 'Email' ? 'email' : 'sms'
     );
 
     if (codeVerstuurd.status !== 'OK') {
@@ -458,17 +460,18 @@ async function deleteContactgegeven(
 }
 
 // Open Klant kent geen verificatie van een adres, alleen een `verificatieDatum`. De code wordt door de BFF gemaakt en
-// per sms verstuurd (zie klantcontact-verificatie.ts). Bij een juiste code krijgt het adres een `verificatieDatum`.
-// Alleen een telefoonnummer dat bij de partij van de ingelogde gebruiker hoort kan geverifieerd worden.
-// Het nummer en de code komen niet in foutmeldingen of logs.
+// per sms of e-mail verstuurd (zie klantcontact-verificatie.ts). Bij een juiste code krijgt het adres een
+// `verificatieDatum`. Alleen een adres dat bij de partij van de ingelogde gebruiker hoort kan geverifieerd worden.
+// Het adres en de code komen niet in foutmeldingen of logs.
 async function verifyContactgegeven(
   config: OpenKlantConfig,
   verificatie: VerificatieDienst | null,
   authProfileAndToken: AuthProfileAndToken,
   { value, code, type }: VerifyVerificationRequestProps
 ): Promise<ApiResponse<VerifyVerificationRequestResponse>> {
-  // E-mail wordt nog niet geverifieerd.
-  if (type !== 'Telefoonnummer') {
+  const soortDigitaalAdres = SOORT_DIGITAAL_ADRES_BY_TYPE[type];
+
+  if (!soortDigitaalAdres) {
     return apiErrorResult(
       'Verificatie van dit type contactgegeven wordt niet ondersteund door de Open Klant-backend',
       null,
@@ -484,10 +487,13 @@ async function verifyContactgegeven(
     return verificatieNotConfiguredResult();
   }
 
-  const telefoonnummer = normalizeTelefoonnummer(value);
+  const adres =
+    type === 'Telefoonnummer'
+      ? normalizeTelefoonnummer(value)
+      : apiSuccessResult(value.trim());
 
-  if (telefoonnummer.status !== 'OK') {
-    return telefoonnummer;
+  if (adres.status !== 'OK') {
+    return adres;
   }
 
   const partij = await fetchPartij(config, authProfileAndToken);
@@ -499,8 +505,8 @@ async function verifyContactgegeven(
   const adressen = partij.content
     ? getDigitaleAdressen(partij.content).filter(
         (digitaalAdres) =>
-          digitaalAdres.soortDigitaalAdres === 'telefoonnummer' &&
-          (digitaalAdres.adres === telefoonnummer.content ||
+          digitaalAdres.soortDigitaalAdres === soortDigitaalAdres &&
+          (digitaalAdres.adres.toLowerCase() === adres.content.toLowerCase() ||
             digitaalAdres.adres === value)
       )
     : [];
@@ -524,7 +530,7 @@ async function verifyContactgegeven(
 
   const controle = verificatie.controleerCode(
     authProfileAndToken,
-    telefoonnummer.content,
+    adres.content,
     code
   );
 
