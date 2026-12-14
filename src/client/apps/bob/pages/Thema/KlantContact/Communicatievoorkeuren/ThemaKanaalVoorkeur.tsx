@@ -14,7 +14,6 @@ import {
   formatZaakKanaal,
   getKanaalSleutel,
   getVerifiedZaakKanalen,
-  isMobielTelefoonnummer,
 } from './CommunicatieVoorkeuren-helpers.ts';
 import {
   useSetThemaKanaalVoorkeur,
@@ -40,7 +39,7 @@ type ThemaKanaalVoorkeurProps = {
   voorkeur?: ThemaKanaalVoorkeurFrontend;
 };
 
-// Eén kanaalkeuze voor alle zaken van een thema.
+// Eén e-mailkeuze voor alle zaken van een thema.
 export function ThemaKanaalVoorkeur({
   themaId,
   themaTitel,
@@ -51,9 +50,7 @@ export function ThemaKanaalVoorkeur({
   const kanalen = getVerifiedZaakKanalen(
     standaardContactgegevens,
     emailadressen
-  ).filter(
-    ({ type, value }) => type === 'Email' || isMobielTelefoonnummer(value)
-  );
+  ).filter(({ type }) => type === 'Email');
 
   // Net als bij een zaak is de themakeuze een eigen adres met dezelfde waarde als een standaardadres.
   const huidigKanaal = voorkeur
@@ -150,8 +147,8 @@ export function ThemaKanaalVoorkeur({
       </FieldSet>
       {kanalen.length === 0 && (
         <Paragraph size="small" className="ams-mb-s">
-          U heeft nog geen gevalideerd e-mailadres of mobiel telefoonnummer.
-          Stel dit eerst in onder Mijn contactgegevens.
+          U heeft nog geen gevalideerd e-mailadres. Stel dit eerst in onder Mijn
+          contactgegevens.
         </Paragraph>
       )}
       {isBusy ? (

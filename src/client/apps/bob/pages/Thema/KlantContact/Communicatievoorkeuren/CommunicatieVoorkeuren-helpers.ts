@@ -50,10 +50,6 @@ function normalizeWaarde(
   return value.replace(/[\s()-]/g, '').replace(/^(\+31|0031)/, '0');
 }
 
-export function isMobielTelefoonnummer(value: string): boolean {
-  return /^06\d{8}$/.test(normalizeWaarde('Telefoonnummer', value) ?? '');
-}
-
 // De sleutel waaronder een kanaal in een keuzelijst staat. Een klant kan meerdere e-mailadressen hebben,
 // dus het type alleen is niet genoeg.
 export function getKanaalSleutel({
