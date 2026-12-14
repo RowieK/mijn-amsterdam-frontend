@@ -24,29 +24,19 @@ const routerZaakvoorkeur = createBFFRouter({
   isEnabled: featureToggle.zaakvoorkeuren,
 });
 
-// De individuele voorkeuren zijn beschikbaar voor hergebruik via de eigen toggle.
 routerZaakvoorkeur.post(routes.ZAAKVOORKEUR_SET, handleSetZaakKanaalVoorkeur);
 routerZaakvoorkeur.post(
   routes.ZAAKVOORKEUR_DELETE,
   handleDeleteZaakKanaalVoorkeur
 );
 
-const routerThemavoorkeur = createBFFRouter({
-  id: 'contact-themavoorkeur-router-protected',
-  isEnabled: featureToggle.themavoorkeuren,
-});
-
-routerThemavoorkeur.post(
-  routes.THEMAVOORKEUR_SET,
-  handleSetThemaKanaalVoorkeur
-);
-routerThemavoorkeur.post(
+routerZaakvoorkeur.post(routes.THEMAVOORKEUR_SET, handleSetThemaKanaalVoorkeur);
+routerZaakvoorkeur.post(
   routes.THEMAVOORKEUR_DELETE,
   handleDeleteThemaKanaalVoorkeur
 );
 
 routerProtected.use(routerZaakvoorkeur);
-routerProtected.use(routerThemavoorkeur);
 
 export const klantcontactRouter = {
   protected: routerProtected,

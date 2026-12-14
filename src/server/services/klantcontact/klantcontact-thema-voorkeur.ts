@@ -13,12 +13,6 @@ import type {
 
 export type { ThemaKanaalVoorkeurFrontend };
 
-export const OPENZAAK_ZAKEN_THEMA_ID = 'OPENZAAK_ZAKEN';
-
-export function getOpenZaakThemaId(zaaktypeIdentificatie: string): string {
-  return `${OPENZAAK_ZAKEN_THEMA_ID}_${zaaktypeIdentificatie}`;
-}
-
 export type VoorkeurNiveau = 'zaak' | 'thema' | 'standaard';
 
 export type EffectieveVoorkeur = {

@@ -28,7 +28,6 @@ type ContactThema = ThemaConfigBase &
   WithPageConfig<'listPageAfspraken'>;
 
 const BASE_PATH = 'mijn-contact';
-const themavoorkeurenActief = isEnabled('KLANT_CONTACT.themavoorkeuren');
 
 export const themaConfig = {
   id: THEMA_ID,
@@ -43,11 +42,7 @@ export const themaConfig = {
     },
     // Zelfde toggle als de BFF-routes ZAAKVOORKEUR_SET en _DELETE (klantcontact-service-config.ts).
     zaakvoorkeuren: {
-      active:
-        !themavoorkeurenActief && isEnabled('KLANT_CONTACT.zaakvoorkeuren'),
-    },
-    themavoorkeuren: {
-      active: themavoorkeurenActief,
+      active: isEnabled('KLANT_CONTACT.zaakvoorkeuren'),
     },
   },
   profileTypes: ['private'],

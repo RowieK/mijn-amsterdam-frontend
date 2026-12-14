@@ -46,7 +46,6 @@ export type GemeenteKlantcontactConfig = {
     kanalen: ScopeKanaalConfig;
     scopes: Record<string, ContactGegevenScopeSource>;
   };
-  themaVoorkeurUitOpenZaak?: boolean;
 };
 
 export type CreateContactgegevenOptions = {
@@ -64,8 +63,7 @@ export type VerifyVerificationRequestProps = {
 // De operaties die de kern nodig heeft van het systeem waar de contactgegevens in staan.
 export type KlantcontactBackend = {
   fetchContactgegevens: (
-    authProfileAndToken: AuthProfileAndToken,
-    themaVoorkeur?: GemeenteKlantcontactConfig['themaVoorkeur']
+    authProfileAndToken: AuthProfileAndToken
   ) => Promise<ApiResponse<ContactgegevenSource[]>>;
   createContactgegeven: (
     authProfileAndToken: AuthProfileAndToken,

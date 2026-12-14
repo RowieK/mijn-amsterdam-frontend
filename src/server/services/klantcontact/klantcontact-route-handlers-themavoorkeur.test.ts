@@ -130,7 +130,6 @@ describe('handleSetThemaKanaalVoorkeur', () => {
     },
     { naam: 'kanaal ontbreekt', body: { kanaal: undefined } },
     { naam: 'kanaal niet toegestaan', body: { kanaal: 'Postadres' } },
-    { naam: 'sms is geen themakeuze', body: { kanaal: 'Telefoonnummer' } },
     { naam: 'value ontbreekt', body: { value: undefined } },
   ])('geeft 400 zonder backend-aanroepen: $naam', async ({ body }) => {
     req.body = { ...req.body, ...body };
@@ -199,41 +198,6 @@ describe('handleSetThemaKanaalVoorkeur', () => {
     expect(res.send).toHaveBeenCalledWith(
       apiSuccessResult({ themaId: THEMA, contactgegeven: nieuwContactgegeven })
     );
-  });
-
-  test('gebruikt de zaaktypen van de ingelogde gebruiker voor de themakeuze', async () => {
-    vi.spyOn(klantcontactBackend, 'fetchZaken').mockResolvedValue(
-      apiSuccessResult([
-        {
-          zaakIdentificatie: 'ZAAK-1',
-          omschrijving: 'Aanvraag',
-          zaaktype: { identificatie: 'PARKEREN', omschrijving: 'Parkeren' },
-        },
-      ])
-    );
-    const origineel = klantcontactConfig.themaVoorkeurUitOpenZaak;
-    klantcontactConfig.themaVoorkeurUitOpenZaak = true;
-
-    try {
-      req.body.themaId = 'OPENZAAK_ZAKEN_AFVAL';
-      await handleSetThemaKanaalVoorkeur(req, res);
-      expect(res.status).toHaveBeenCalledWith(400);
-      expect(createContactgegeven).not.toHaveBeenCalled();
-
-      req.body.themaId = 'OPENZAAK_ZAKEN_PARKEREN';
-      await handleSetThemaKanaalVoorkeur(req, res);
-      expect(createContactgegeven).toHaveBeenCalledWith(
-        res.locals.authProfileAndToken,
-        'Email',
-        GEVERIFIEERD_ADRES,
-        {
-          isDefault: false,
-          scope: { dienstverlenerNaam: 'openzaak', dienstNaam: 'PARKEREN' },
-        }
-      );
-    } finally {
-      klantcontactConfig.themaVoorkeurUitOpenZaak = origineel;
-    }
   });
 
   test('vervangt een bestaande themakeuze: eerst aanmaken, dan verwijderen', async () => {

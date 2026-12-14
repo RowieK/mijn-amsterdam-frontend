@@ -107,15 +107,6 @@ const themaSmsVoorkeur: ThemaKanaalVoorkeurFrontend = {
   }),
 };
 
-const themaEmailVoorkeur: ThemaKanaalVoorkeurFrontend = {
-  themaId: OPENZAAK_ZAKEN_THEMA_ID,
-  contactgegeven: createContactgegeven({
-    id: 'themaadres-email',
-    type: 'Email',
-    value: 'test@example.com',
-  }),
-};
-
 function setStateInStore(
   zaakKanaalVoorkeuren: ZaakKanaalVoorkeurFrontend[],
   themaKanaalVoorkeuren: ThemaKanaalVoorkeurFrontend[] = []
@@ -148,11 +139,6 @@ function getThemaVoorkeurenInStore() {
 
 function setZaakvoorkeurenToggle(active: boolean) {
   (themaConfig.featureToggle.zaakvoorkeuren as { active: boolean }).active =
-    active;
-}
-
-function setThemavoorkeurenToggle(active: boolean) {
-  (themaConfig.featureToggle.themavoorkeuren as { active: boolean }).active =
     active;
 }
 
@@ -198,8 +184,6 @@ function getZakenRow() {
 describe('CommunicatieVoorkeuren', () => {
   const originalZaakvoorkeurenToggle =
     themaConfig.featureToggle.zaakvoorkeuren.active;
-  const originalThemavoorkeurenToggle =
-    themaConfig.featureToggle.themavoorkeuren.active;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -208,7 +192,6 @@ describe('CommunicatieVoorkeuren', () => {
 
   afterEach(() => {
     setZaakvoorkeurenToggle(originalZaakvoorkeurenToggle);
-    setThemavoorkeurenToggle(originalThemavoorkeurenToggle);
   });
 
   describe('Mijn contactgegevens', () => {
@@ -494,7 +477,6 @@ describe('CommunicatieVoorkeuren', () => {
     });
 
     it('toont het gekozen kanaal naast standaard als een deel van de zaken een voorkeur heeft', () => {
-      setZaakvoorkeurenToggle(true);
       renderCommunicatieVoorkeuren({
         zaakThemas,
         zaakKanaalVoorkeuren: [smsVoorkeur],
@@ -504,7 +486,6 @@ describe('CommunicatieVoorkeuren', () => {
     });
 
     it('toont geen standaard als elke zaak een voorkeur heeft', () => {
-      setZaakvoorkeurenToggle(true);
       renderCommunicatieVoorkeuren({
         zaakThemas,
         zaakKanaalVoorkeuren: [
@@ -801,39 +782,46 @@ describe('CommunicatieVoorkeuren', () => {
     }
 
     beforeEach(() => {
-      setZaakvoorkeurenToggle(false);
-      setThemavoorkeurenToggle(true);
+      setZaakvoorkeurenToggle(true);
     });
 
-    it('selecteert het eerder gekozen e-mailadres voor het thema', async () => {
+    it('selecteert de themakeuze ook als de BFF het nummer als +31 teruggeeft', async () => {
       const user = userEvent.setup();
       renderCommunicatieVoorkeuren({
         ...themaProps,
-        themaKanaalVoorkeuren: [themaEmailVoorkeur],
+        themaKanaalVoorkeuren: [
+          {
+            ...themaSmsVoorkeur,
+            contactgegeven: {
+              ...themaSmsVoorkeur.contactgegeven,
+              value: '+31612345678',
+            },
+          },
+        ],
       });
       await openModal(user);
 
       const { group, form } = getThemaForm();
       expect(
-        within(group).getByRole('radio', { name: 'E-mail: test@example.com' })
+        within(group).getByRole('radio', { name: 'SMS: 0612345678' })
       ).toBeChecked();
       expect(
         within(form).getByRole('button', { name: 'Opslaan' })
       ).toBeDisabled();
     });
 
-    it('toont in de tabel de e-mailkeuze voor alle zaken van het thema', () => {
+    it('toont in de tabel de themakeuze voor zaken zonder eigen keuze', () => {
       renderCommunicatieVoorkeuren({
         ...themaProps,
-        themaKanaalVoorkeuren: [themaEmailVoorkeur],
+        themaKanaalVoorkeuren: [themaSmsVoorkeur],
       });
 
       const cellen = within(getZakenRow()).getAllByRole('cell');
-      expect(cellen[2]).toHaveTextContent(/^e-mail: test@example.com/);
+      expect(cellen[2]).toHaveTextContent(/^sms: 0612345678/);
       expect(cellen[2]).not.toHaveTextContent('standaard');
     });
 
-    it('biedt een e-mailadres of de standaardinstelling aan voor het hele thema', async () => {
+    it('toont boven de zaken een keuze voor het hele thema', async () => {
       const user = userEvent.setup();
       renderCommunicatieVoorkeuren(themaProps);
       await openModal(user);
@@ -843,7 +831,11 @@ describe('CommunicatieVoorkeuren', () => {
         within(group)
           .getAllByRole('radio')
           .map((radio) => radio.getAttribute('value'))
-      ).toEqual(['standaard', 'Email:test@example.com']);
+      ).toEqual([
+        'standaard',
+        'Email:test@example.com',
+        'Telefoonnummer:0612345678',
+      ]);
     });
 
     it('zet de themakeuze met de payload die de BFF verwacht en bewaart het antwoord', async () => {
@@ -851,17 +843,17 @@ describe('CommunicatieVoorkeuren', () => {
       const setThema = bffApi
         .post('/services/klantcontact/themavoorkeur/set', {
           themaId: OPENZAAK_ZAKEN_THEMA_ID,
-          kanaal: 'Email',
-          value: 'test@example.com',
+          kanaal: 'Telefoonnummer',
+          value: '0612345678',
         })
-        .reply(200, { status: 'OK', content: themaEmailVoorkeur });
+        .reply(200, { status: 'OK', content: themaSmsVoorkeur });
 
       renderCommunicatieVoorkeuren(themaProps);
       await openModal(user);
 
       const { group, form } = getThemaForm();
       await user.click(
-        within(group).getByRole('radio', { name: 'E-mail: test@example.com' })
+        within(group).getByRole('radio', { name: 'SMS: 0612345678' })
       );
       await user.click(within(form).getByRole('button', { name: 'Opslaan' }));
 
@@ -869,12 +861,12 @@ describe('CommunicatieVoorkeuren', () => {
         expect(setThema.isDone()).toBe(true);
         expect(screen.getByText('Voorkeur opgeslagen')).toBeInTheDocument();
       });
-      expect(getThemaVoorkeurenInStore()).toEqual([themaEmailVoorkeur]);
+      expect(getThemaVoorkeurenInStore()).toEqual([themaSmsVoorkeur]);
     });
 
     it('verwijdert de themakeuze als de gebruiker terugkeert naar standaard', async () => {
       const user = userEvent.setup();
-      setStateInStore([], [themaEmailVoorkeur]);
+      setStateInStore([], [themaSmsVoorkeur]);
       const deleteThema = bffApi
         .post('/services/klantcontact/themavoorkeur/delete', {
           themaId: OPENZAAK_ZAKEN_THEMA_ID,
@@ -883,13 +875,13 @@ describe('CommunicatieVoorkeuren', () => {
 
       renderCommunicatieVoorkeuren({
         ...themaProps,
-        themaKanaalVoorkeuren: [themaEmailVoorkeur],
+        themaKanaalVoorkeuren: [themaSmsVoorkeur],
       });
       await openModal(user);
 
       const { group, form } = getThemaForm();
       expect(
-        within(group).getByRole('radio', { name: 'E-mail: test@example.com' })
+        within(group).getByRole('radio', { name: 'SMS: 0612345678' })
       ).toBeChecked();
       await user.click(
         within(group).getByRole('radio', {
@@ -931,51 +923,63 @@ describe('CommunicatieVoorkeuren', () => {
       expect(getThemaVoorkeurenInStore()).toEqual([themaSmsVoorkeur]);
     });
 
-    it('toont één formulier voor het thema zonder schakelaars per zaak', async () => {
+    it('toont per zaak dat de themakeuze geldt, en laat de zaak die keuze volgen', async () => {
       const user = userEvent.setup();
       renderCommunicatieVoorkeuren({
         ...themaProps,
-        themaKanaalVoorkeuren: [themaEmailVoorkeur],
+        themaKanaalVoorkeuren: [themaSmsVoorkeur],
       });
       await openModal(user);
 
-      expect(getThemaForm().group).toBeVisible();
+      const group = screen.getByRole('group', { name: new RegExp(ZAAK_1) });
       expect(
-        screen.queryByRole('group', { name: new RegExp(ZAAK_1) })
-      ).not.toBeInTheDocument();
+        within(group.closest('form') as HTMLFormElement).getByText(
+          /Huidige keuze: SMS: 0612345678 \(ingesteld voor het hele thema\)/
+        )
+      ).toBeVisible();
       expect(
-        screen.queryByRole('group', { name: new RegExp(ZAAK_2) })
-      ).not.toBeInTheDocument();
+        within(group).getByRole('radio', {
+          name: 'De keuze voor het hele thema volgen',
+        })
+      ).toBeChecked();
     });
 
-    it('toont de themakeuze ook als een van de zaken een oude zaakvoorkeur heeft', () => {
-      const anderThema = {
-        id: 'OPENZAAK_ZAKEN_AFVAL',
-        title: 'Afval',
-        route: themaConfig.route.path,
-        zaken: [{ zaakIdentificatie: 'ZAAK-3', omschrijving: 'Afvalmelding' }],
-      };
+    it('laat de keuze voor een zaak voorgaan op de themakeuze in de tabel', () => {
+      const emailVoorkeur = createVoorkeur(ZAAK_1, {
+        type: 'Email',
+        value: 'test@example.com',
+      });
       renderCommunicatieVoorkeuren({
         ...themaProps,
-        zaakThemas: [...zaakThemas, anderThema],
-        themaKeuzeThemaIds: [...themaProps.themaKeuzeThemaIds, anderThema.id],
-        zaakKanaalVoorkeuren: [smsVoorkeur],
-        themaKanaalVoorkeuren: [themaEmailVoorkeur],
+        zaakKanaalVoorkeuren: [emailVoorkeur],
+        themaKanaalVoorkeuren: [themaSmsVoorkeur],
       });
 
-      const notificaties = within(getZakenRow()).getAllByRole('cell')[2];
-      expect(notificaties).toHaveTextContent('e-mail: test@example.com');
-      expect(notificaties).not.toHaveTextContent(/sms|standaard/);
-      const afval = within(getTable()).getByRole('row', { name: /Afval/ });
-      expect(within(afval).getAllByRole('cell')[2]).toHaveTextContent(
-        'standaard'
+      expect(getZakenRow()).toHaveTextContent(
+        'e-mail: test@example.com, sms: 0612345678'
       );
     });
 
-    it('toont geen wijzigknop als de BFF geen keuze kent voor dit thema', () => {
+    it('toont geen keuze voor het hele thema als de BFF die voor het thema niet kent', async () => {
+      const user = userEvent.setup();
       renderCommunicatieVoorkeuren({ zaakThemas, themaKeuzeThemaIds: [] });
+      await openModal(user);
+
       expect(
-        within(getZakenRow()).queryByRole('button', { name: 'wijzig' })
+        screen.queryByRole('group', { name: 'Alle zaken van Zaken' })
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByText(
+          'Kies per zaak waar u notificaties over de voortgang van uw zaak wilt ontvangen.'
+        )
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('group', { name: new RegExp(ZAAK_1) })
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('radio', {
+          name: 'De keuze voor het hele thema volgen',
+        })
       ).not.toBeInTheDocument();
     });
 

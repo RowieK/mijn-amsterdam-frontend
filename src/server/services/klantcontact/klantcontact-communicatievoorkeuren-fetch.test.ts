@@ -1,12 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ProfielserviceBackend } from './klantcontact-backend-types.ts';
 import { fetchCommunicatievoorkeuren } from './klantcontact-communicatievoorkeuren.ts';
 import type { ContactgegevenSource } from './klantcontact-profieldienst-types.ts';
-import {
-  featureToggle,
-  getAmsterdamKlantcontactConfig,
-} from './klantcontact-service-config.ts';
+import { featureToggle } from './klantcontact-service-config.ts';
 import { getAuthProfileAndToken } from '../../../testing/utils.ts';
 import {
   apiErrorResult,
@@ -110,16 +107,8 @@ describe('fetchCommunicatievoorkeuren', () => {
       },
     };
 
-    const origineleZaakToggle = featureToggle.zaakvoorkeuren;
-    const origineleThemaToggle = featureToggle.themavoorkeuren;
-
-    beforeEach(() => {
-      featureToggle.zaakvoorkeuren = true;
-    });
-
     afterEach(() => {
-      featureToggle.zaakvoorkeuren = origineleZaakToggle;
-      featureToggle.themavoorkeuren = origineleThemaToggle;
+      featureToggle.zaakvoorkeuren = true;
     });
 
     it('geeft de zaken van de backend mee', async () => {
@@ -161,61 +150,6 @@ describe('fetchCommunicatievoorkeuren', () => {
 
       expect(fetchZaken).not.toHaveBeenCalled();
       expect(response.content?.zaken).toEqual([]);
-    });
-
-    it('biedt één e-mailkeuze per OpenZaak-zaaktype als alleen themavoorkeuren aan staan', async () => {
-      featureToggle.communicatievoorkeuren = true;
-      featureToggle.zaakvoorkeuren = false;
-      featureToggle.themavoorkeuren = true;
-      const zaken = [
-        zaak,
-        { ...zaak, zaakIdentificatie: 'ZAAK-2' },
-        {
-          ...zaak,
-          zaakIdentificatie: 'ZAAK-3',
-          zaaktype: { identificatie: 'PARKEREN', omschrijving: 'Parkeren' },
-        },
-        { ...zaak, zaakIdentificatie: 'ZAAK-4', zaaktype: null },
-      ];
-      const oudeZaakvoorkeur: ContactgegevenSource = {
-        id: 'zaakadres',
-        referentie: zaak.zaakIdentificatie,
-        waarde: 'oud@example.org',
-        type: 'Email',
-        isGeverifieerd: true,
-        isDefault: false,
-        createdAt: null,
-        lastUpdated: null,
-        scopes: [],
-      };
-      const fetchContactgegevens = vi.fn(async () =>
-        apiSuccessResult([oudeZaakvoorkeur])
-      );
-      const auth = getAuthProfileAndToken();
-
-      const response = await fetchCommunicatievoorkeuren(
-        auth,
-        getBackend({
-          fetchContactgegevens,
-          fetchZaken: vi.fn(async () => apiSuccessResult(zaken)),
-        }),
-        { ...getAmsterdamKlantcontactConfig(), themaVoorkeurUitOpenZaak: true }
-      );
-
-      const meldingThema = 'OPENZAAK_ZAKEN_MELDING-OPENBARE-RUIMTE';
-      const parkeerThema = 'OPENZAAK_ZAKEN_PARKEREN';
-      expect(response.content?.themaKeuzeThemaIds).toEqual([
-        meldingThema,
-        parkeerThema,
-      ]);
-      expect(response.content?.zaken).toEqual(zaken);
-      expect(response.content?.zaakKanaalVoorkeuren).toEqual([]);
-      expect(fetchContactgegevens).toHaveBeenCalledWith(
-        auth,
-        expect.objectContaining({
-          kanalen: { [meldingThema]: ['Email'], [parkeerThema]: ['Email'] },
-        })
-      );
     });
   });
 });

@@ -1,21 +1,15 @@
 import type { GemeenteKlantcontactConfig } from './klantcontact-backend-types.ts';
 import { zaakIdentificatieAlsReferentie } from './klantcontact-helpers.ts';
-import type { ZaakVoorkeurZaakFrontend } from './klantcontact-profieldienst-types.ts';
-import { getOpenZaakThemaId } from './klantcontact-thema-voorkeur.ts';
 import { isEnabled } from '../../config/azure-appconfiguration.ts';
 import { getFromEnv } from '../../helpers/env.ts';
 import { logger } from '../../logging.ts';
 import { leesSjablonen } from '../notifynl/notifynl-sjablonen.ts';
 import { getOpenZaakConfig } from '../openzaak/openzaak-service-config.ts';
 
-const themavoorkeurenActief = isEnabled('KLANT_CONTACT.themavoorkeuren');
-
 export const featureToggle = {
   afspraken: isEnabled('KLANT_CONTACT.afspraken'),
   communicatievoorkeuren: isEnabled('KLANT_CONTACT.communicatievoorkeuren'),
-  zaakvoorkeuren:
-    !themavoorkeurenActief && isEnabled('KLANT_CONTACT.zaakvoorkeuren'),
-  themavoorkeuren: themavoorkeurenActief,
+  zaakvoorkeuren: isEnabled('KLANT_CONTACT.zaakvoorkeuren'),
 };
 
 export const KLANTCONTACT_BACKENDS = ['profielservice', 'openklant'] as const;
@@ -96,32 +90,8 @@ export function getAmsterdamKlantcontactConfig(): GemeenteKlantcontactConfig {
       referentie: zaakIdentificatieAlsReferentie,
       kanalen: ['Email', 'Telefoonnummer'],
     },
-    themaVoorkeurUitOpenZaak: getKlantcontactBackendNaam() === 'openklant',
+    // Nog geen `themaVoorkeur`: de thema's in het scherm zijn de zaaktypen uit Open Zaak, en daar hoort (nog)
+    // geen dienst in de profielservice bij. Zonder deze instelling weigert de BFF elke themakeuze en toont de
+    // frontend er geen. Een thema krijgt een themakeuze zodra het hier met zijn dienst en kanalen staat.
   };
-}
-
-export function getKlantcontactConfigVoorZaken(
-  config: GemeenteKlantcontactConfig,
-  zaken: ZaakVoorkeurZaakFrontend[]
-): GemeenteKlantcontactConfig {
-  const themaVoorkeur: NonNullable<
-    GemeenteKlantcontactConfig['themaVoorkeur']
-  > = {
-    kanalen: {},
-    scopes: {},
-  };
-
-  // Alleen zaaktypen uit de eigen zaken van de gebruiker krijgen een keuze.
-  for (const { zaaktype } of zaken) {
-    if (zaaktype?.identificatie) {
-      const themaId = getOpenZaakThemaId(zaaktype.identificatie);
-      themaVoorkeur.kanalen[themaId] = ['Email'];
-      themaVoorkeur.scopes[themaId] = {
-        dienstverlenerNaam: 'openzaak',
-        dienstNaam: zaaktype.identificatie,
-      };
-    }
-  }
-
-  return { ...config, themaVoorkeur };
 }

@@ -11,7 +11,6 @@ import type {
   DigitaalAdresSource,
 } from './klantcontact-openklant-types.ts';
 import { createOpenKlantBackend } from './klantcontact-openklant.ts';
-import { getKlantcontactConfigVoorZaken } from './klantcontact-service-config.ts';
 import { remoteApiHost } from '../../../testing/setup.ts';
 import { getAuthProfileAndToken, remoteApi } from '../../../testing/utils.ts';
 
@@ -41,22 +40,20 @@ test('leest een opgeslagen e-mailvoorkeur voor hetzelfde thema terug uit OpenKla
     ...auth,
     profile: { ...auth.profile, id: bsn },
   };
-  const basisConfig: GemeenteKlantcontactConfig = {
+  const config: GemeenteKlantcontactConfig = {
     profielservice: {},
     openKlant: { url: `${basisUrl}/`, token: 'test-openklant-token' },
     zaakVoorkeur: {
       referentie: zaakIdentificatieAlsReferentie,
       kanalen: ['Email'],
     },
-    themaVoorkeurUitOpenZaak: true,
-  };
-  const config = getKlantcontactConfigVoorZaken(basisConfig, [
-    {
-      zaakIdentificatie: 'ZAAK-1',
-      omschrijving: 'Melding',
-      zaaktype: { identificatie: 'TEST', omschrijving: 'Testthema' },
+    themaVoorkeur: {
+      kanalen: { [themaId]: ['Email'] },
+      scopes: {
+        [themaId]: { dienstverlenerNaam: 'test', dienstNaam: 'test-zaaktype' },
+      },
     },
-  ]);
+  };
 
   remoteApi
     .get(`${basispad}/partijen`)
@@ -97,7 +94,7 @@ test('leest een opgeslagen e-mailvoorkeur voor hetzelfde thema terug uit OpenKla
     return adres;
   });
 
-  const backend = createOpenKlantBackend(basisConfig);
+  const backend = createOpenKlantBackend(config);
   const opgeslagen = await setThemaKanaalVoorkeur(
     authProfileAndToken,
     backend,
@@ -110,9 +107,10 @@ test('leest een opgeslagen e-mailvoorkeur voor hetzelfde thema terug uit OpenKla
     referentie: expect.stringMatching(/^THEMA_[A-Za-z0-9_-]{43}$/),
   });
 
-  const opnieuwOpgehaald = await createOpenKlantBackend(
-    basisConfig
-  ).fetchContactgegevens(authProfileAndToken, config.themaVoorkeur);
+  const opnieuwOpgehaald =
+    await createOpenKlantBackend(config).fetchContactgegevens(
+      authProfileAndToken
+    );
   expect(opnieuwOpgehaald.status).toBe('OK');
   expect(opnieuwOpgehaald.content).toHaveLength(2);
   expect(getThemaKanaalVoorkeuren(config, opnieuwOpgehaald)).toEqual([
@@ -126,8 +124,10 @@ test('leest een opgeslagen e-mailvoorkeur voor hetzelfde thema terug uit OpenKla
     },
   ]);
 
-  const opgehaaldZonderThema =
-    await backend.fetchContactgegevens(authProfileAndToken);
+  const opgehaaldZonderThema = await createOpenKlantBackend({
+    ...config,
+    themaVoorkeur: undefined,
+  }).fetchContactgegevens(authProfileAndToken);
   expect(opgehaaldZonderThema.status).toBe('OK');
   expect(opgehaaldZonderThema.content).toEqual([
     expect.objectContaining({ id: standaardAdresId, isDefault: true }),

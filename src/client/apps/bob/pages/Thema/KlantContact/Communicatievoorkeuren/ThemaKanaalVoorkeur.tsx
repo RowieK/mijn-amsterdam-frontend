@@ -39,7 +39,7 @@ type ThemaKanaalVoorkeurProps = {
   voorkeur?: ThemaKanaalVoorkeurFrontend;
 };
 
-// Eén e-mailkeuze voor alle zaken van een thema.
+// Eén keuze voor alle zaken van een thema. Een keuze voor een losse zaak gaat hier nog voor.
 export function ThemaKanaalVoorkeur({
   themaId,
   themaTitel,
@@ -50,7 +50,7 @@ export function ThemaKanaalVoorkeur({
   const kanalen = getVerifiedZaakKanalen(
     standaardContactgegevens,
     emailadressen
-  ).filter(({ type }) => type === 'Email');
+  );
 
   // Net als bij een zaak is de themakeuze een eigen adres met dezelfde waarde als een standaardadres.
   const huidigKanaal = voorkeur
@@ -147,8 +147,8 @@ export function ThemaKanaalVoorkeur({
       </FieldSet>
       {kanalen.length === 0 && (
         <Paragraph size="small" className="ams-mb-s">
-          U heeft nog geen gevalideerd e-mailadres. Stel dit eerst in onder Mijn
-          contactgegevens.
+          U heeft nog geen gevalideerd e-mailadres of mobiel telefoonnummer.
+          Stel dit eerst in onder Mijn contactgegevens.
         </Paragraph>
       )}
       {isBusy ? (
