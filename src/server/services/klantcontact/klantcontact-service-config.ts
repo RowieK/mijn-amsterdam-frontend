@@ -104,20 +104,17 @@ export function getKlantcontactConfigVoorZaken(
   config: GemeenteKlantcontactConfig,
   zaken: ZaakVoorkeurZaakFrontend[]
 ): GemeenteKlantcontactConfig {
-  const titels: Record<string, string> = {};
   const themaVoorkeur: NonNullable<
     GemeenteKlantcontactConfig['themaVoorkeur']
   > = {
     kanalen: {},
     scopes: {},
-    titels,
   };
 
   // Alleen zaaktypen uit de eigen zaken van de gebruiker krijgen een keuze.
   for (const { zaaktype } of zaken) {
     if (zaaktype?.identificatie) {
       const themaId = getOpenZaakThemaId(zaaktype.identificatie);
-      titels[themaId] ??= zaaktype.omschrijving || zaaktype.identificatie;
       themaVoorkeur.kanalen[themaId] = ['Email'];
       themaVoorkeur.scopes[themaId] = {
         dienstverlenerNaam: 'openzaak',

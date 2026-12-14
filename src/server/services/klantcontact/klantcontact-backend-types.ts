@@ -45,7 +45,6 @@ export type GemeenteKlantcontactConfig = {
   themaVoorkeur?: {
     kanalen: ScopeKanaalConfig;
     scopes: Record<string, ContactGegevenScopeSource>;
-    titels?: Record<string, string>;
   };
   themaVoorkeurUitOpenZaak?: boolean;
 };

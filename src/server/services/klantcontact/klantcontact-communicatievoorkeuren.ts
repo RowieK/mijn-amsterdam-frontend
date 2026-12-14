@@ -13,7 +13,6 @@ import {
   getZaakKanaalVoorkeuren,
   isValidEmail,
   isZaakContactgegeven,
-  transformContactgegevenSource,
   withoutThemaContactgegevens,
 } from './klantcontact-helpers.ts';
 import type {
@@ -285,7 +284,9 @@ function getThemaScope(config: GemeenteKlantcontactConfig, themaId: unknown) {
     : null;
 }
 
-// Koppel het gekozen adres aan het thema. Bewaar eerst de nieuwe koppeling en verwijder daarna de oude.
+// Zet de keuze voor alle zaken van een thema. Net als bij een zaak eerst het nieuwe adres aanmaken en dan
+// pas het oude verwijderen. Het adres hoort bij het thema (scope) en heeft geen referentie: een keuze
+// voor een zaak (met referentie) gaat daarom voor. Het nieuwe adres is ongeverifieerd.
 // Contactgegevens (waarde) komen niet in foutmeldingen of logs.
 export async function setThemaKanaalVoorkeur(
   authProfileAndToken: AuthProfileAndToken,
@@ -319,20 +320,6 @@ export async function setThemaKanaalVoorkeur(
   const oudeContactgegevens = contactgegevens.content.filter(
     (contactgegeven) => getThemaId(config, contactgegeven) === themaId
   );
-  const [huidigeVoorkeur] = oudeContactgegevens;
-
-  // Een herhaald verzoek voor dezelfde geverifieerde keuze levert de opgeslagen voorkeur op.
-  if (
-    oudeContactgegevens.length === 1 &&
-    huidigeVoorkeur.isGeverifieerd &&
-    huidigeVoorkeur.type === kanaal &&
-    huidigeVoorkeur.waarde === value
-  ) {
-    return apiSuccessResult({
-      themaId,
-      contactgegeven: transformContactgegevenSource(huidigeVoorkeur, kanaal),
-    });
-  }
 
   const nieuwContactgegeven = await backend.createContactgegeven(
     authProfileAndToken,
@@ -361,10 +348,7 @@ export async function setThemaKanaalVoorkeur(
   if (kanaal === ContactgegevenTypes.Email && notifyClient) {
     await stuurBevestigingsmail(notifyClient, 'themavoorkeurEmail', {
       emailAdres: value,
-      personalisation: {
-        thema: config.themaVoorkeur.titels?.[themaId] ?? themaId,
-        kanaal: 'e-mail',
-      },
+      personalisation: { thema: themaId, kanaal: 'e-mail' },
     });
   }
 
@@ -417,9 +401,7 @@ export async function deleteThemaKanaalVoorkeur(
         .map(({ waarde }) =>
           stuurBevestigingsmail(notifyClient, 'themavoorkeurVerwijderdEmail', {
             emailAdres: waarde,
-            personalisation: {
-              thema: config.themaVoorkeur?.titels?.[themaId] ?? themaId,
-            },
+            personalisation: { thema: themaId },
           })
         )
     );
