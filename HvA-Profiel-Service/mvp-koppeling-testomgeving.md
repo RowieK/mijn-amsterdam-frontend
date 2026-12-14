@@ -2,31 +2,29 @@
 
 Dit document beschrijft hoe Mijn Amsterdam (de BFF) aan de testomgeving van NotifyNL is gekoppeld, met welke testgegevens dat is gedaan en hoe je het reproduceert. Zie [omc.md](omc.md) voor het besluit (OpenKlant uitbreiden) en het sequence diagram.
 
-## E-mail- of sms-voorkeur voor een thema
+## E-mailvoorkeur voor een thema
 
-Mijn contact groepeert de open zaken van de gebruiker op de identificatie van hun zaaktype in OpenZaak. Voor elk bekend zaaktype kiest de gebruiker één geverifieerd e-mailadres of mobiel nummer. OpenKlant bewaart de keuze bij de partij als digitaal adres met een themareferentie (`THEMA_…`). De referentie is afgeleid van de dienstverlener en de vaste identificatie van het zaaktype. Daardoor vindt Mijn contact na herladen dezelfde voorkeur terug voor alle zaken met dat zaaktype. Wisselen van e-mail naar sms vervangt de eerdere keuze voor dat thema.
+Mijn contact groepeert de open zaken van de gebruiker op de identificatie van hun zaaktype in OpenZaak. Voor elk bekend zaaktype kan de gebruiker één geverifieerd e-mailadres kiezen. OpenKlant bewaart de keuze bij de partij als digitaal adres met een themareferentie (`THEMA_…`). De referentie is afgeleid van de dienstverlener en de vaste identificatie van het zaaktype. Daardoor vindt Mijn contact de voorkeur na herladen terug voor alle zaken met dat zaaktype.
 
 De themakeuze gebruikt de toggle `KLANT_CONTACT.themavoorkeuren`. Met deze toggle aan zijn de velden en routes voor individuele zaakvoorkeuren uitgeschakeld. De bestaande zaakcode is beschikbaar via `KLANT_CONTACT.zaakvoorkeuren` wanneer de themakeuze uitstaat.
 
-Na geslaagde opslag vraagt de BFF NotifyNL om één bevestiging via het gekozen kanaal. Het e-mailsjabloon `BFF_NOTIFYNL_TEMPLATE_THEMAVOORKEUR_EMAIL` krijgt de parameters `thema` (de naam van het zaaktype) en `kanaal` (`e-mail`). Het sms-sjabloon `BFF_NOTIFYNL_TEMPLATE_THEMAVOORKEUR_SMS` krijgt de parameter `thema` en gebruikt het gekozen mobiele nummer in `+31`-formaat.
+Na geslaagde opslag vraagt de BFF NotifyNL om één bevestigingsmail naar het gekozen adres. Het sjabloon `BFF_NOTIFYNL_TEMPLATE_THEMAVOORKEUR_EMAIL` krijgt de parameters `thema` (de naam van het zaaktype) en `kanaal` (`e-mail`). Een herhaald verzoek met dezelfde opgeslagen, geverifieerde keuze verstuurt geen tweede mail. Bij teruggaan naar de standaardinstelling gebruikt de BFF het aparte sjabloon `BFF_NOTIFYNL_TEMPLATE_THEMAVOORKEUR_VERWIJDERD_EMAIL` als dat is ingesteld. De BFF bewaart de keuze ook als de mailaanroep mislukt.
 
-Een herhaald verzoek voor dezelfde opgeslagen, geverifieerde keuze retourneert de bestaande voorkeur en verstuurt geen nieuwe bevestiging. De voorkeur blijft opgeslagen als NotifyNL een bericht weigert. Bij het terugzetten van een e-mailvoorkeur naar standaard gebruikt de BFF het aparte sjabloon `BFF_NOTIFYNL_TEMPLATE_THEMAVOORKEUR_VERWIJDERD_EMAIL` als dat is ingesteld.
+### Testen van de themamail
 
-### Testen van de themabevestiging
-
-De geautomatiseerde tests controleren het opslaan en teruglezen met gesimuleerde OpenKlant- en NotifyNL-aanroepen. Met twee zaken van hetzelfde type controleren ze dat opslaan één bevestiging met de themanaam oplevert. De sms-test controleert ook dat de keuze opgeslagen blijft bij een geweigerde sms.
+De geautomatiseerde test controleert het opslaan en teruglezen met gesimuleerde OpenKlant- en NotifyNL-aanroepen. Hij gebruikt twee zaken van hetzelfde type en controleert één bevestigingsmail met de themanaam.
 
 ```sh
 CI=1 pnpm run bff-api:test:dirs src/server/services/klantcontact/klantcontact-openklant-themavoorkeur.test.ts -- --run --reporter=verbose
 ```
 
-Voor de handmatige test zijn de OpenZaak- en OpenKlant-testconfiguratie, `BFF_KLANTCONTACT_BACKEND=openklant`, een NotifyNL-testsleutel en het id van het themasjabloon voor het gekozen kanaal nodig. Gebruik een afgesproken testmailbox of mobiel testnummer dat op het testaccount is geverifieerd.
+Voor de handmatige test zijn de OpenZaak- en OpenKlant-testconfiguratie, `BFF_KLANTCONTACT_BACKEND=openklant`, een NotifyNL-testsleutel en het id van het themasjabloon nodig. Gebruik een afgesproken testmailbox die op het testaccount als geverifieerd adres staat.
 
 1. Log in op Mijn Amsterdam met een testaccount met twee open zaken van hetzelfde bekende zaaktype. Gebruik zo mogelijk ook een zaak van een ander type.
-2. Open **Mijn contact**. Klik bij het eerste thema op **wijzig**, kies de testmailbox of sms en klik op **Opslaan**. Controleer dat de keuze na herladen bij dit thema staat en dat het andere thema zijn eigen instelling heeft.
-3. Controleer in NotifyNL en op het testtoestel of in de testmailbox dat er één bevestiging voor de themakeuze is verstuurd. De bevestiging noemt het thema en bevat geen zaaknummer.
+2. Open **Mijn contact**. Klik bij het eerste thema op **wijzig**, kies de testmailbox en klik op **Opslaan**. Controleer dat de keuze na herladen nog bij dat thema staat. Het andere thema houdt zijn eigen instelling.
+3. Controleer in de testmailbox en in NotifyNL dat er één bevestiging voor de themakeuze is verstuurd. De mail noemt het thema en het kanaal. De mail bevat geen zaaknummer.
 
-Deze bevestiging start bij het opslaan in Mijn contact. Stem met het team af of de DoD vereist dat OpenZaak zelf ook een gegeven bewaart. Stem met de beheerder van de OMC af of afzonderlijke berichten bij een zaakstatus onder deze story vallen. De bestaande statusketen is beschreven onder [Fase 3: ketentest met de OMC](#fase-3-ketentest-met-de-omc-later).
+Deze bevestiging start bij het opslaan in Mijn contact. Stem met het team af of de DoD vereist dat OpenZaak zelf ook een gegeven bewaart. Stem met de beheerder van de OMC af of de afzonderlijke mails bij een zaakstatus onder deze story vallen. De bestaande statusketen is beschreven onder [Fase 3: ketentest met de OMC](#fase-3-ketentest-met-de-omc-later).
 
 De volgende secties beschrijven het oorspronkelijke MVP voor een voorkeur per zaak.
 

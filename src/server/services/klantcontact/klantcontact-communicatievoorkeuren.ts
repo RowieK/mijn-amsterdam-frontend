@@ -320,10 +320,10 @@ export async function setThemaKanaalVoorkeur(
     (contactgegeven) => getThemaId(config, contactgegeven) === themaId
   );
   const [huidigeVoorkeur] = oudeContactgegevens;
-  const telefoonnummer =
+  const vergelijkingswaarde =
     kanaal === ContactgegevenTypes.Telefoonnummer
       ? normalizeTelefoonnummer(value).content
-      : null;
+      : value;
 
   // Een herhaald verzoek voor dezelfde geverifieerde keuze levert de opgeslagen voorkeur op.
   if (
@@ -331,7 +331,7 @@ export async function setThemaKanaalVoorkeur(
     huidigeVoorkeur.isGeverifieerd &&
     huidigeVoorkeur.type === kanaal &&
     (huidigeVoorkeur.waarde === value ||
-      huidigeVoorkeur.waarde === telefoonnummer)
+      huidigeVoorkeur.waarde === vergelijkingswaarde)
   ) {
     return apiSuccessResult({
       themaId,
@@ -369,15 +369,6 @@ export async function setThemaKanaalVoorkeur(
       personalisation: {
         thema: config.themaVoorkeur.titels?.[themaId] ?? themaId,
         kanaal: 'e-mail',
-      },
-    });
-  }
-
-  if (telefoonnummer && notifyClient) {
-    await stuurBevestigingssms(notifyClient, 'themavoorkeurSms', {
-      telefoonnummer,
-      personalisation: {
-        thema: config.themaVoorkeur.titels?.[themaId] ?? themaId,
       },
     });
   }

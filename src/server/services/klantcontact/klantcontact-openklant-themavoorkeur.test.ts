@@ -16,12 +16,6 @@ import { remoteApiHost } from '../../../testing/setup.ts';
 import { getAuthProfileAndToken, remoteApi } from '../../../testing/utils.ts';
 import { createNotifyNlClient } from '../notifynl/notifynl-client.ts';
 
-const notifyConfig = {
-  baseUrl: remoteApiHost,
-  apiKey:
-    'test-44444444-4444-4444-8444-444444444444-55555555-5555-4555-8555-555555555555',
-};
-
 function mockThemaOpslag(aantalOphaalverzoeken: number) {
   const themaId = 'OPENZAAK_ZAKEN_TEST';
   const emailAdres = 'thema@example.org';
@@ -139,9 +133,14 @@ test('bewaart de e-mailvoorkeur in OpenKlant en stuurt één NotifyNL-mail voor 
   mockAdresOpslaan(themaAdresId);
 
   const templateId = '33333333-3333-4333-8333-333333333333';
-  const notifyClient = createNotifyNlClient(notifyConfig, {
-    themavoorkeurEmail: templateId,
-  });
+  const notifyClient = createNotifyNlClient(
+    {
+      baseUrl: remoteApiHost,
+      apiKey:
+        'test-44444444-4444-4444-8444-444444444444-55555555-5555-4555-8555-555555555555',
+    },
+    { themavoorkeurEmail: templateId }
+  );
   const verstuurEmail = vi.spyOn(notifyClient, 'verstuurEmail');
   const verstuurSms = vi.spyOn(notifyClient, 'verstuurSms');
   let voorkeurWasOpgeslagenBijVerzending = false;
@@ -211,128 +210,89 @@ test('bewaart de e-mailvoorkeur in OpenKlant en stuurt één NotifyNL-mail voor 
   expect(remoteApi.isDone()).toBe(true);
 });
 
-test.each([
-  {
-    resultaat: 'een geslaagde verzending',
-    status: 201,
-    antwoord: { id: 'thema-sms' },
-  },
-  {
-    resultaat: 'een geweigerde sms',
-    status: 400,
-    antwoord: { errors: [{ message: 'Testfout' }] },
-  },
-])(
-  'bewaart de sms-voorkeur en vraagt één themasms aan bij $resultaat',
-  async ({ status, antwoord }) => {
-    const {
-      adressen,
-      authProfileAndToken,
-      basisConfig,
-      basispad,
-      basisUrl,
-      config,
-      emailAdres,
-      mockAdresOpslaan,
-      standaardAdresId,
-      themaId,
-    } = mockThemaOpslag(7);
-    const mobielNummer = '06 1234 5678';
-    const standaardMobielId = '22222222-2222-4222-8222-222222222222';
-    const themaEmailId = '33333333-3333-4333-8333-333333333333';
-    const themaSmsId = '44444444-4444-4444-8444-444444444444';
+test('vervangt een e-mailvoorkeur voor een thema door een geverifieerd mobiel nummer', async () => {
+  const {
+    adressen,
+    authProfileAndToken,
+    basisConfig,
+    basispad,
+    basisUrl,
+    config,
+    emailAdres,
+    mockAdresOpslaan,
+    standaardAdresId,
+    themaId,
+  } = mockThemaOpslag(7);
+  const mobielNummer = '06 1234 5678';
+  const standaardMobielId = '22222222-2222-4222-8222-222222222222';
+  const themaEmailId = '33333333-3333-4333-8333-333333333333';
+  const themaSmsId = '44444444-4444-4444-8444-444444444444';
 
-    adressen.push({
-      ...adressen[0],
-      uuid: standaardMobielId,
-      url: `${basisUrl}/digitaleadressen/${standaardMobielId}`,
-      adres: mobielNummer,
-      soortDigitaalAdres: 'telefoonnummer',
+  adressen.push({
+    ...adressen[0],
+    uuid: standaardMobielId,
+    url: `${basisUrl}/digitaleadressen/${standaardMobielId}`,
+    adres: mobielNummer,
+    soortDigitaalAdres: 'telefoonnummer',
+  });
+  mockAdresOpslaan(themaEmailId);
+  mockAdresOpslaan(themaSmsId);
+  remoteApi
+    .delete(`${basispad}/digitaleadressen/${themaEmailId}`)
+    .reply(204, () => {
+      const index = adressen.findIndex(({ uuid }) => uuid === themaEmailId);
+      adressen.splice(index, 1);
+      return '';
     });
-    mockAdresOpslaan(themaEmailId);
-    mockAdresOpslaan(themaSmsId);
-    remoteApi
-      .delete(`${basispad}/digitaleadressen/${themaEmailId}`)
-      .reply(204, () => {
-        const index = adressen.findIndex(({ uuid }) => uuid === themaEmailId);
-        adressen.splice(index, 1);
-        return '';
-      });
 
-    const templateId = '66666666-6666-4666-8666-666666666666';
-    const notifyClient = createNotifyNlClient(notifyConfig, {
-      themavoorkeurSms: templateId,
-    });
-    const verstuurSms = vi.spyOn(notifyClient, 'verstuurSms');
-    const verstuurEmail = vi.spyOn(notifyClient, 'verstuurEmail');
-    let voorkeurWasVervangenBijVerzending = false;
-    remoteApi
-      .post('/v2/notifications/sms', {
-        phone_number: '+31612345678',
-        template_id: templateId,
-        personalisation: { thema: 'Testthema' },
-      })
-      .reply(status, () => {
-        voorkeurWasVervangenBijVerzending =
-          adressen.some(({ uuid }) => uuid === themaSmsId) &&
-          !adressen.some(({ uuid }) => uuid === themaEmailId);
-        return antwoord;
-      });
+  const backend = createOpenKlantBackend(basisConfig);
+  const opgeslagenEmail = await setThemaKanaalVoorkeur(
+    authProfileAndToken,
+    backend,
+    config,
+    { themaId, kanaal: 'Email', value: emailAdres }
+  );
+  expect(opgeslagenEmail.status).toBe('OK');
 
-    const backend = createOpenKlantBackend(basisConfig);
-    const opgeslagenEmail = await setThemaKanaalVoorkeur(
-      authProfileAndToken,
-      backend,
-      config,
-      { themaId, kanaal: 'Email', value: emailAdres }
-    );
-    expect(opgeslagenEmail.status).toBe('OK');
+  const keuze = {
+    themaId,
+    kanaal: 'Telefoonnummer' as const,
+    value: mobielNummer,
+  };
+  const opgeslagenSms = await setThemaKanaalVoorkeur(
+    authProfileAndToken,
+    backend,
+    config,
+    keuze
+  );
+  expect(opgeslagenSms.status).toBe('OK');
+  expect(adressen.map(({ uuid }) => uuid)).toEqual([
+    standaardAdresId,
+    standaardMobielId,
+    themaSmsId,
+  ]);
 
-    const keuze = {
+  const opnieuwOpgehaald = await createOpenKlantBackend(
+    basisConfig
+  ).fetchContactgegevens(authProfileAndToken, config.themaVoorkeur);
+  expect(getThemaKanaalVoorkeuren(config, opnieuwOpgehaald)).toEqual([
+    {
       themaId,
-      kanaal: 'Telefoonnummer' as const,
-      value: mobielNummer,
-    };
-    const opgeslagenSms = await setThemaKanaalVoorkeur(
-      authProfileAndToken,
-      backend,
-      config,
-      keuze,
-      notifyClient
-    );
-    expect(opgeslagenSms.status).toBe('OK');
-    expect(voorkeurWasVervangenBijVerzending).toBe(true);
-    expect(adressen.map(({ uuid }) => uuid)).toEqual([
-      standaardAdresId,
-      standaardMobielId,
-      themaSmsId,
-    ]);
+      contactgegeven: expect.objectContaining({
+        id: themaSmsId,
+        type: 'Telefoonnummer',
+        value: '+31612345678',
+        isVerified: true,
+      }),
+    },
+  ]);
 
-    const opnieuwOpgehaald = await createOpenKlantBackend(
-      basisConfig
-    ).fetchContactgegevens(authProfileAndToken, config.themaVoorkeur);
-    expect(getThemaKanaalVoorkeuren(config, opnieuwOpgehaald)).toEqual([
-      {
-        themaId,
-        contactgegeven: expect.objectContaining({
-          id: themaSmsId,
-          type: 'Telefoonnummer',
-          value: '+31612345678',
-          isVerified: true,
-        }),
-      },
-    ]);
-
-    const herhaald = await setThemaKanaalVoorkeur(
-      authProfileAndToken,
-      backend,
-      config,
-      keuze,
-      notifyClient
-    );
-    expect(herhaald).toEqual(opgeslagenSms);
-    expect(verstuurSms).toHaveBeenCalledTimes(1);
-    expect(verstuurEmail).not.toHaveBeenCalled();
-    expect(remoteApi.isDone()).toBe(true);
-  }
-);
+  const herhaald = await setThemaKanaalVoorkeur(
+    authProfileAndToken,
+    backend,
+    config,
+    keuze
+  );
+  expect(herhaald).toEqual(opgeslagenSms);
+  expect(remoteApi.isDone()).toBe(true);
+});
