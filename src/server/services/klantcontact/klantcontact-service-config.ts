@@ -118,7 +118,7 @@ export function getKlantcontactConfigVoorZaken(
     if (zaaktype?.identificatie) {
       const themaId = getOpenZaakThemaId(zaaktype.identificatie);
       titels[themaId] ??= zaaktype.omschrijving || zaaktype.identificatie;
-      themaVoorkeur.kanalen[themaId] = ['Email', 'Sms'];
+      themaVoorkeur.kanalen[themaId] = ['Email'];
       themaVoorkeur.scopes[themaId] = {
         dienstverlenerNaam: 'openzaak',
         dienstNaam: zaaktype.identificatie,

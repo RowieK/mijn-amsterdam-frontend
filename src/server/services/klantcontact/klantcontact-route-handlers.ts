@@ -411,7 +411,7 @@ function isThemaBekend(
   return !!themaVoorkeur && Object.hasOwn(themaVoorkeur.scopes, themaId);
 }
 
-// Koppel een geverifieerd e-mailadres of mobiel nummer aan een thema uit de eigen zaken van de klant.
+// Zet een geverifieerd e-mailadres van de klant voor een thema uit diens eigen zaken.
 // Contactgegevens (value) komen niet in foutmeldingen of logs.
 export async function handleSetThemaKanaalVoorkeur(
   req: Request,
@@ -423,26 +423,12 @@ export async function handleSetThemaKanaalVoorkeur(
     return sendBadRequest(res, 'themaId is not supported');
   }
 
-  if (
-    kanaal !== ContactgegevenTypes.Email &&
-    kanaal !== ContactgegevenTypes.Telefoonnummer
-  ) {
+  if (kanaal !== ContactgegevenTypes.Email) {
     return sendBadRequest(res, 'kanaal is not supported for a themavoorkeur');
   }
 
   if (!value || typeof value !== 'string') {
     return sendBadRequest(res, 'value is required');
-  }
-
-  if (kanaal === ContactgegevenTypes.Telefoonnummer) {
-    try {
-      normalizeDutchMobileNumber(value);
-    } catch {
-      return sendBadRequest(
-        res,
-        'Voer een geldig Nederlands mobiel telefoonnummer in'
-      );
-    }
   }
 
   const { authProfileAndToken } = res.locals;

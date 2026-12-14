@@ -163,7 +163,7 @@ describe('fetchCommunicatievoorkeuren', () => {
       expect(response.content?.zaken).toEqual([]);
     });
 
-    it('biedt e-mail en sms aan per OpenZaak-zaaktype als alleen themavoorkeuren aan staan', async () => {
+    it('biedt één e-mailkeuze per OpenZaak-zaaktype als alleen themavoorkeuren aan staan', async () => {
       featureToggle.communicatievoorkeuren = true;
       featureToggle.zaakvoorkeuren = false;
       featureToggle.themavoorkeuren = true;
@@ -213,10 +213,7 @@ describe('fetchCommunicatievoorkeuren', () => {
       expect(fetchContactgegevens).toHaveBeenCalledWith(
         auth,
         expect.objectContaining({
-          kanalen: {
-            [meldingThema]: ['Email', 'Sms'],
-            [parkeerThema]: ['Email', 'Sms'],
-          },
+          kanalen: { [meldingThema]: ['Email'], [parkeerThema]: ['Email'] },
         })
       );
     });
