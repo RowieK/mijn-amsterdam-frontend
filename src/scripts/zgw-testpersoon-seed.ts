@@ -29,7 +29,7 @@ import {
 } from './zgw-script-helpers.ts';
 import type { AuthProfileAndToken } from '../server/auth/auth-types.ts';
 import { joinApiUrl } from '../server/helpers/zgw-api-helpers.ts';
-import { isZaakContactgegeven } from '../server/services/klantcontact/klantcontact-helpers.ts';
+import { heeftVoorkeurReferentie } from '../server/services/klantcontact/klantcontact-helpers.ts';
 import type {
   DigitaalAdresSource,
   PartijSource,
@@ -84,7 +84,7 @@ function planSeed(partij: PartijSource | null, email: string): SeedPlan {
   const emailAdressen = (partij ? getDigitaleAdressen(partij) : []).filter(
     (digitaalAdres) =>
       digitaalAdres.soortDigitaalAdres === 'email' &&
-      !isZaakContactgegeven(digitaalAdres)
+      !heeftVoorkeurReferentie(digitaalAdres)
   );
   const bestaand = emailAdressen.find(
     (digitaalAdres) => digitaalAdres.adres.toLowerCase() === email.toLowerCase()

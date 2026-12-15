@@ -40,7 +40,8 @@ export function KlantContactThema() {
   const isPartialError =
     dependencyErrors.afspraken ||
     dependencyErrors.contactmomenten ||
-    dependencyErrors.communicatievoorkeuren;
+    dependencyErrors.communicatievoorkeuren ||
+    !!communicatievoorkeuren?.themasOnvolledig;
 
   const pageContentErrorAlert = (
     <>
@@ -52,6 +53,9 @@ export function KlantContactThema() {
       )}
       {dependencyErrors.communicatievoorkeuren && (
         <>- Uw overzicht van communicatievoorkeuren</>
+      )}
+      {communicatievoorkeuren?.themasOnvolledig && (
+        <>- Een deel van uw thema’s en de bijbehorende voorkeuren</>
       )}
     </>
   );

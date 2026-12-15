@@ -8,6 +8,8 @@ import type {
 } from './klantcontact-backend-types.ts';
 import {
   fetchZaakVoorkeurZaken,
+  getThemaReferentie,
+  heeftVoorkeurReferentie,
   transformContactgegevenSource,
 } from './klantcontact-helpers.ts';
 import type {
@@ -253,17 +255,104 @@ async function fetchContactgegevens(
   );
 }
 
+// Een wijziging is pas bevestigd als het juiste, geverifieerde themaadres terugkomt.
+function isBevestigdThemaAdres(
+  adres: DigitaalAdresSource,
+  verwacht: DigitaalAdresPayloadSource
+): boolean {
+  return (
+    !!adres?.uuid &&
+    adres.referentie === verwacht.referentie &&
+    adres.soortDigitaalAdres === verwacht.soortDigitaalAdres &&
+    adres.adres === verwacht.adres &&
+    !!adres.verificatieDatum &&
+    !adres.isStandaardAdres &&
+    (!adres.verstrektDoorPartij ||
+      adres.verstrektDoorPartij.uuid === verwacht.verstrektDoorPartij.uuid)
+  );
+}
+
+// Lees uitsluitend de verwachte themareferentie bij dezelfde, ingelogde partij.
+async function leesThemaAdressen(
+  config: ConfiguredOpenKlantConfig,
+  auth: AuthProfileAndToken,
+  verwacht: DigitaalAdresPayloadSource
+): Promise<DigitaalAdresSource[] | null> {
+  const partij = await fetchPartij(config, auth);
+  if (
+    partij.status !== 'OK' ||
+    partij.content?.uuid !== verwacht.verstrektDoorPartij.uuid ||
+    !verwacht.referentie
+  ) {
+    return null;
+  }
+  return getDigitaleAdressen(partij.content).filter(
+    (item) => item.referentie === verwacht.referentie
+  );
+}
+
+// Behoud de partij, de UUID en de themareferentie. Bij een onduidelijk
+// antwoord controleren we de opgeslagen voorkeur zonder opnieuw te schrijven.
+async function wijzigThemaAdres(
+  config: ConfiguredOpenKlantConfig,
+  auth: AuthProfileAndToken,
+  id: string,
+  payload: DigitaalAdresPayloadSource
+): Promise<ApiResponse<DigitaalAdresSource>> {
+  const apiConfig = getCustomApiConfig(
+    { url: config.url },
+    {
+      method: 'PATCH',
+      headers: getHeaders(config),
+      formatUrl: ({ url }) => joinApiUrl(String(url), `digitaleadressen/${id}`),
+      data: {
+        adres: payload.adres,
+        soortDigitaalAdres: payload.soortDigitaalAdres,
+        verificatieDatum: payload.verificatieDatum,
+      },
+      enableCache: false,
+    }
+  );
+  const response = await requestData<DigitaalAdresSource>(apiConfig);
+  if (
+    response.status === 'POSTPONE' ||
+    (response.status === 'ERROR' && response.code && response.code < 500) ||
+    (response.status === 'OK' &&
+      response.content?.uuid === id &&
+      isBevestigdThemaAdres(response.content, payload))
+  ) {
+    return response;
+  }
+  const opgeslagen = await leesThemaAdressen(config, auth, payload);
+  if (
+    opgeslagen?.length === 1 &&
+    opgeslagen[0].uuid === id &&
+    isBevestigdThemaAdres(opgeslagen[0], payload)
+  ) {
+    return apiSuccessResult(opgeslagen[0]);
+  }
+  return response.status === 'ERROR'
+    ? response
+    : apiErrorResult(
+        'Onverwacht antwoord bij wijzigen van de themavoorkeur',
+        null,
+        HttpStatusCode.BadGateway
+      );
+}
+
 // Open Klant kent geen verificatie van een adres, alleen een `verificatieDatum`. Een zaakadres met dezelfde waarde
 // als een al geverifieerd adres van dezelfde partij erft die datum. Anders is het nieuwe adres ongeverifieerd.
 // Bij een telefoonnummer of e-mailadres dat nog niet geverifieerd is, wordt eerst een code per sms of e-mail
 // verstuurd (zie verifyContactgegeven).
-async function createContactgegeven(
+async function bewaarContactgegeven(
   config: OpenKlantConfig,
   verificatie: VerificatieDienst | null,
   authProfileAndToken: AuthProfileAndToken,
   contactgegevenType: ContactgegevenType,
   contactgegevenWaarde: string,
-  { referentie, isDefault = true }: CreateContactgegevenOptions = {}
+  { referentie, scope, isDefault = true }: CreateContactgegevenOptions = {},
+  themaAdresId?: string,
+  anderKanaalId?: string
 ): Promise<ApiResponse<ContactgegevenFrontend>> {
   if (!isConfigured(config)) {
     return notConfiguredResult();
@@ -302,18 +391,114 @@ async function createContactgegeven(
     );
   }
 
-  // Een zaak- of themakeuze (isDefault: false) kiest een adres dat al gevalideerd is en erft die datum. Bij het
-  // instellen, wijzigen of opnieuw valideren van een standaardadres (isDefault) erft het adres niets en vraagt de
-  // BFF altijd een nieuwe code, ook als hetzelfde adres al gevalideerd is.
-  const geverifieerdAdres = isDefault
+  // Een zaak- of themakeuze kiest een adres dat al gevalideerd is en erft die datum. Bij het instellen, wijzigen
+  // of opnieuw valideren van een standaardadres erft het adres niets en vraagt de BFF altijd een nieuwe code, ook
+  // als hetzelfde adres al gevalideerd is.
+  const isStandaardAdres = !scope && isDefault;
+  const adressen = getDigitaleAdressen(partij.content);
+  const geverifieerdAdres = isStandaardAdres
     ? undefined
-    : getDigitaleAdressen(partij.content).find(
+    : adressen.find(
         (digitaalAdres) =>
           digitaalAdres.soortDigitaalAdres === soortDigitaalAdres &&
           !!digitaalAdres.verificatieDatum &&
-          (digitaalAdres.adres === adres.content ||
-            digitaalAdres.adres === contactgegevenWaarde)
+          !heeftVoorkeurReferentie(digitaalAdres) &&
+          (contactgegevenType === 'Telefoonnummer'
+            ? normalizeTelefoonnummer(digitaalAdres.adres).content ===
+              adres.content
+            : digitaalAdres.adres === adres.content)
       );
+
+  // Een themakeuze mag nooit zelf een verificatie starten. Controleer het bronadres
+  // opnieuw, voor het geval dit intussen is verwijderd of gewijzigd.
+  if (scope && !geverifieerdAdres) {
+    return apiErrorResult(
+      'Kies een geverifieerd contactgegeven',
+      null,
+      HttpStatusCode.BadRequest
+    );
+  }
+
+  const adresReferentie = scope ? getThemaReferentie(scope) : referentie;
+  const payload: DigitaalAdresPayloadSource = {
+    verstrektDoorPartij: { uuid: partij.content.uuid, url: partij.content.url },
+    adres: adres.content,
+    soortDigitaalAdres,
+    isStandaardAdres,
+    ...(adresReferentie && { referentie: adresReferentie }),
+    ...(geverifieerdAdres?.verificatieDatum && {
+      verificatieDatum: geverifieerdAdres.verificatieDatum,
+    }),
+  };
+  let teVervangen: DigitaalAdresSource | undefined;
+  if (themaAdresId !== undefined) {
+    // Controleer vlak voor de PATCH opnieuw de eigenaar, referentie en bron.
+    // Laat het profieladres en de adressen voor andere thema's ongemoeid.
+    const themaAdressen = adressen.filter(
+      (item) => item.referentie === adresReferentie
+    );
+    const oud = themaAdressen.find((item) => item.uuid === themaAdresId);
+    const anderKanaal = themaAdressen.find(
+      (item) => item.uuid === anderKanaalId
+    );
+    if (
+      !scope ||
+      !themaAdresId ||
+      !geverifieerdAdres?.verificatieDatum ||
+      !oud ||
+      oud.isStandaardAdres ||
+      themaAdressen.length !== (anderKanaalId ? 2 : 1) ||
+      (anderKanaalId &&
+        (!anderKanaal ||
+          anderKanaal.isStandaardAdres ||
+          anderKanaal.soortDigitaalAdres === soortDigitaalAdres ||
+          oud.soortDigitaalAdres !== soortDigitaalAdres))
+    ) {
+      return apiErrorResult(
+        'De themavoorkeur is intussen gewijzigd',
+        null,
+        HttpStatusCode.Conflict
+      );
+    }
+
+    const response = isBevestigdThemaAdres(oud, payload)
+      ? apiSuccessResult(oud)
+      : await wijzigThemaAdres(
+          config,
+          authProfileAndToken,
+          themaAdresId,
+          payload
+        );
+    if (response.status === 'OK') {
+      if (anderKanaal) {
+        const wissel = await rondKanaalwisselAf(
+          config,
+          authProfileAndToken,
+          anderKanaal,
+          response.content,
+          payload,
+          false
+        );
+        if (wissel.status !== 'OK') {
+          return wissel;
+        }
+      }
+      return apiSuccessResult(
+        toContactgegevenFrontend(response.content, contactgegevenType)
+      );
+    }
+    if (
+      response.status !== 'ERROR' ||
+      (response.code !== HttpStatusCode.BadRequest &&
+        response.code !== HttpStatusCode.UnprocessableEntity) ||
+      oud.soortDigitaalAdres === soortDigitaalAdres
+    ) {
+      return response;
+    }
+    // Alleen na expliciete afwijzing van een kanaalwissel. OpenKlant
+    // staat dezelfde referentie toe voor een ander soort digitaal adres.
+    teVervangen = oud;
+  }
 
   // Een adres dat nog niet geverifieerd is krijgt eerst een code (sms of e-mail). Lukt dat niet, of is
   // verificatie niet geconfigureerd, dan wordt er geen adres aangemaakt.
@@ -333,17 +518,6 @@ async function createContactgegeven(
     }
   }
 
-  const payload: DigitaalAdresPayloadSource = {
-    verstrektDoorPartij: { uuid: partij.content.uuid, url: partij.content.url },
-    adres: adres.content,
-    soortDigitaalAdres,
-    isStandaardAdres: isDefault,
-    ...(referentie && { referentie }),
-    ...(geverifieerdAdres?.verificatieDatum && {
-      verificatieDatum: geverifieerdAdres.verificatieDatum,
-    }),
-  };
-
   const apiConfig = getCustomApiConfig(
     { url: config.url },
     {
@@ -351,13 +525,107 @@ async function createContactgegeven(
       data: payload,
       headers: getHeaders(config),
       formatUrl: ({ url }) => joinApiUrl(String(url), 'digitaleadressen'),
-      transformResponse: (response: DigitaalAdresSource) =>
-        toContactgegevenFrontend(response, contactgegevenType),
       enableCache: false,
     }
   );
 
-  return requestData<ContactgegevenFrontend>(apiConfig);
+  const response = await requestData<DigitaalAdresSource>(apiConfig);
+  if (response.status !== 'OK') {
+    return response;
+  }
+  const nieuw = response.content;
+  if (
+    scope &&
+    (!isBevestigdThemaAdres(nieuw, payload) ||
+      adressen.some(({ uuid }) => uuid === nieuw.uuid))
+  ) {
+    return apiErrorResult(
+      'Onverwacht antwoord bij aanmaken van de themavoorkeur',
+      null,
+      HttpStatusCode.BadGateway
+    );
+  }
+  if (teVervangen) {
+    const wissel = await rondKanaalwisselAf(
+      config,
+      authProfileAndToken,
+      teVervangen,
+      nieuw,
+      payload,
+      true
+    );
+    if (wissel.status !== 'OK') {
+      return wissel;
+    }
+  }
+  return apiSuccessResult(toContactgegevenFrontend(nieuw, contactgegevenType));
+}
+
+// Controleer de twee records opnieuw vóór elke verwijdering. Bij een verloren
+// DELETE-antwoord kan het oude adres al weg zijn. Laat het nieuwe dan staan.
+async function rondKanaalwisselAf(
+  config: ConfiguredOpenKlantConfig,
+  auth: AuthProfileAndToken,
+  oud: DigitaalAdresSource,
+  nieuw: DigitaalAdresSource,
+  verwacht: DigitaalAdresPayloadSource,
+  zojuistAangemaakt: boolean
+): Promise<ApiResponse<null>> {
+  async function leesWissel() {
+    const thema = await leesThemaAdressen(config, auth, verwacht);
+    if (
+      !thema?.some(
+        (item) =>
+          item.uuid === nieuw.uuid && isBevestigdThemaAdres(item, verwacht)
+      )
+    ) {
+      return 'onbekend';
+    }
+    if (thema.length === 1) {
+      return 'voltooid';
+    }
+    return thema.length === 2 &&
+      thema.some(
+        (item) =>
+          item.uuid === oud.uuid &&
+          item.adres === oud.adres &&
+          item.soortDigitaalAdres === oud.soortDigitaalAdres &&
+          !item.isStandaardAdres
+      )
+      ? 'beide'
+      : 'onbekend';
+  }
+
+  const stand = await leesWissel();
+  if (stand === 'voltooid') {
+    return apiSuccessResult(null);
+  }
+  if (stand !== 'beide') {
+    return apiErrorResult(
+      'De themavoorkeur is intussen gewijzigd',
+      null,
+      HttpStatusCode.Conflict
+    );
+  }
+  const verwijderd = await verwijderDigitaalAdres(config, oud.uuid);
+  if (verwijderd.status === 'OK') {
+    return verwijderd;
+  }
+  const naFout = await leesWissel();
+  if (naFout === 'voltooid') {
+    return apiSuccessResult(null);
+  }
+  if (naFout === 'beide' && zojuistAangemaakt) {
+    const herstel = await verwijderDigitaalAdres(config, nieuw.uuid);
+    if (herstel.status === 'OK') {
+      return verwijderd;
+    }
+  }
+  return apiErrorResult(
+    'Kanaalwissel niet bevestigd',
+    null,
+    HttpStatusCode.BadGateway
+  );
 }
 
 // Het id komt uit een request van de gebruiker. Een digitaal adres wordt daarom alleen verwijderd als het
@@ -391,6 +659,14 @@ async function deleteContactgegeven(
     );
   }
 
+  return verwijderDigitaalAdres(config, contactgegevenId);
+}
+
+// Alleen aanroepen na controle van de partij en het adres.
+async function verwijderDigitaalAdres(
+  config: ConfiguredOpenKlantConfig,
+  contactgegevenId: string
+): Promise<ApiResponse<null>> {
   const apiConfig = getCustomApiConfig(
     { url: config.url },
     {
@@ -544,13 +820,31 @@ export function createOpenKlantBackend(
       contactgegevenWaarde,
       options
     ) =>
-      createContactgegeven(
+      bewaarContactgegeven(
         openKlant,
         verificatie,
         authProfileAndToken,
         contactgegevenType,
         contactgegevenWaarde,
         options
+      ),
+    updateThemaContactgegeven: (
+      auth,
+      id,
+      scope,
+      kanaal,
+      waarde,
+      anderKanaalId
+    ) =>
+      bewaarContactgegeven(
+        openKlant,
+        null,
+        auth,
+        kanaal,
+        waarde,
+        { scope },
+        id,
+        anderKanaalId
       ),
     deleteContactgegeven: (authProfileAndToken, contactgegevenId) =>
       deleteContactgegeven(openKlant, authProfileAndToken, contactgegevenId),
@@ -562,8 +856,8 @@ export function createOpenKlantBackend(
         authProfileAndToken,
         zaakIdentificatie
       ),
-    fetchZaken: (authProfileAndToken) =>
-      fetchZaakVoorkeurZaken(openZaak, authProfileAndToken),
+    fetchZaken: (authProfileAndToken, gewijzigdeZaken) =>
+      fetchZaakVoorkeurZaken(openZaak, authProfileAndToken, gewijzigdeZaken),
     // Open Klant kent geen diensten waarop een gebruiker is aangesloten.
     fetchDienstverlener: (_authProfileAndToken, dienstverlenerNaam) =>
       Promise.resolve(

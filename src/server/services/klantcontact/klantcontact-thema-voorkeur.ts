@@ -13,6 +13,12 @@ import type {
 
 export type { ThemaKanaalVoorkeurFrontend };
 
+export const OPENZAAK_ZAKEN_THEMA_ID = 'OPENZAAK_ZAKEN';
+
+export function getOpenZaakThemaId(zaaktypeIdentificatie: string): string {
+  return `${OPENZAAK_ZAKEN_THEMA_ID}_${zaaktypeIdentificatie}`;
+}
+
 export type VoorkeurNiveau = 'zaak' | 'thema' | 'standaard';
 
 export type EffectieveVoorkeur = {
@@ -26,18 +32,17 @@ const ZAAK_KANAAL_NAAR_SCOPE_KANAAL = {
   Telefoonnummer: 'Sms',
 } as const satisfies Record<ZaakKanaal, ScopeKanaal>;
 
-// Een keuze voor de zaak gaat voor een keuze voor het thema. Zonder keuze volgt de zaak
-// het standaardadres van de klant.
+// Een thema geldt voor alle zaken. Alleen de oude zaakmodus geeft nog een zaakvoorkeur mee.
 export function bepaalEffectieveVoorkeur(
   zaakVoorkeur: Pick<ZaakKanaalVoorkeurFrontend, 'contactgegeven'> | undefined,
   themaVoorkeur: Pick<ThemaKanaalVoorkeurFrontend, 'contactgegeven'> | undefined
 ): EffectieveVoorkeur {
-  if (zaakVoorkeur) {
-    return { niveau: 'zaak', contactgegeven: zaakVoorkeur.contactgegeven };
-  }
-
   if (themaVoorkeur) {
     return { niveau: 'thema', contactgegeven: themaVoorkeur.contactgegeven };
+  }
+
+  if (zaakVoorkeur) {
+    return { niveau: 'zaak', contactgegeven: zaakVoorkeur.contactgegeven };
   }
 
   return { niveau: 'standaard', contactgegeven: null };

@@ -18,8 +18,8 @@ export type VerifiedZaakKanaal = ContactgegevenFrontend & {
   value: string;
 };
 
-// De kanalen die de BFF per zaak toestaat (klantcontactConfig.zaakVoorkeur.kanalen) en waarvoor de klant
-// een gevalideerd standaardadres heeft: de BFF weigert een zaakvoorkeur voor een ongevalideerd adres.
+// Beide formulieren kiezen uit de gevalideerde contactgegevens van de klant.
+// Voor een sms op themaniveau controleert het formulier ook of het nummer mobiel is.
 export function getVerifiedZaakKanalen(
   standaardContactgegevens: ContactgegevenPerTypeFrontend | null,
   emailadressen?: ContactgegevenFrontend[]
@@ -48,6 +48,10 @@ function normalizeWaarde(
     return value;
   }
   return value.replace(/[\s()-]/g, '').replace(/^(\+31|0031)/, '0');
+}
+
+export function isMobielTelefoonnummer(value: string): boolean {
+  return /^06\d{8}$/.test(normalizeWaarde('Telefoonnummer', value) ?? '');
 }
 
 // De sleutel waaronder een kanaal in een keuzelijst staat. Een klant kan meerdere e-mailadressen hebben,
@@ -161,7 +165,7 @@ export function getEmailadressen(
   return standaard?.value ? [standaard] : [];
 }
 
-// Per zaak geldt de keuze voor de zaak zelf, anders de keuze voor het thema, anders de standaardinstelling.
+// Alleen voor de oude zaakmodus. De themamodus leest de themakeuze rechtstreeks.
 export function getZaakThemaNotificaties(
   zaken: ZaakVoorkeurZaak[],
   voorkeuren: ZaakKanaalVoorkeurFrontend[] = [],

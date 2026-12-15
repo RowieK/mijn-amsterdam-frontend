@@ -40,7 +40,7 @@ type ZaakKanaalVoorkeurProps = {
   standaardContactgegevens: ContactgegevenPerTypeFrontend | null;
   emailadressen?: ContactgegevenFrontend[];
   voorkeur?: ZaakKanaalVoorkeurFrontend;
-  // De keuze voor het hele thema. De keuze voor de zaak zelf gaat voor.
+  // Alleen voor de oude zaakmodus. In de themamodus wordt dit formulier niet getoond.
   themaVoorkeur?: ThemaKanaalVoorkeurFrontend;
 };
 

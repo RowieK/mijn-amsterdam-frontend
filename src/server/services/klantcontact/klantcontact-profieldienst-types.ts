@@ -107,9 +107,11 @@ export type ZaakKanaalVoorkeurPayloadFrontend = {
 };
 
 // Een keuze die voor alle zaken van een thema geldt. In de profielservice is dit een contactgegeven
-// met een scope (de dienst van het thema) en zonder referentie. Een keuze voor een zaak gaat voor.
+// met een scope. OpenKlant bewaart dezelfde koppeling als een themareferentie.
 export type ThemaKanaalVoorkeurFrontend = {
   themaId: string;
+  // Alleen bij opslaan, zodat een mislukte bevestiging los staat van de opgeslagen voorkeur.
+  smsBevestigingMislukt?: boolean;
   contactgegeven: ContactgegevenFrontend;
 };
 
@@ -124,7 +126,7 @@ export type ZaakVoorkeurZaaktypeFrontend = {
   omschrijving: string;
 };
 
-// Een zaak in Open Zaak waarvoor de klant een kanaal kan kiezen.
+// Een zaak in OpenZaak waarmee we het thema van de klant bepalen.
 export type ZaakVoorkeurZaakFrontend = {
   zaakIdentificatie: string;
   omschrijving: string;
@@ -138,10 +140,12 @@ export type CommunicatievoorkeurenResponseFrontend = {
   themaKanaalVoorkeuren?: ThemaKanaalVoorkeurFrontend[];
   // De thema's waarvoor de BFF een themakeuze accepteert. Alleen daar toont de frontend die keuze.
   themaKeuzeThemaIds?: string[];
+  // Onderscheid een onvolledige lijst van een profiel zonder open zaken.
+  themasOnvolledig?: boolean;
   // Alle eigen e-mailadressen. standaardContactgegevens.Email is daar het eerste van.
   emailadressen?: ContactgegevenFrontend[];
   aangeslotenDiensten?: DienstSource[];
-  // Leeg als de zaakvoorkeuren uit staan of Open Zaak niet bereikbaar is.
+  // De open zaken voor de themalijst. Leeg als OpenZaak niet bereikbaar is.
   zaken?: ZaakVoorkeurZaakFrontend[];
 };
 

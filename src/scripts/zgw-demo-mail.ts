@@ -32,7 +32,10 @@ import {
   regel,
 } from './zgw-script-helpers.ts';
 import { createOpenKlantBackend } from '../server/services/klantcontact/klantcontact-openklant.ts';
-import { getAmsterdamKlantcontactConfig } from '../server/services/klantcontact/klantcontact-service-config.ts';
+import {
+  featureToggle,
+  getAmsterdamKlantcontactConfig,
+} from '../server/services/klantcontact/klantcontact-service-config.ts';
 import { IS_DEVELOPMENT } from '../universal/config/env.ts';
 
 const STANDAARD_NOTIFY_BASE_URL = 'https://api.notifynl.nl';
@@ -50,6 +53,13 @@ async function main() {
 
   if (!IS_DEVELOPMENT) {
     regel('Dit script draait alleen in de ontwikkelomgeving.');
+    process.exitCode = 1;
+    return;
+  }
+
+  // Alleen voor de oude zaakmodus. Voorkom dat de demo een oude zaakkeuze gebruikt.
+  if (!featureToggle.zaakvoorkeuren) {
+    regel('De demo voor individuele zaakvoorkeuren staat uit.');
     process.exitCode = 1;
     return;
   }

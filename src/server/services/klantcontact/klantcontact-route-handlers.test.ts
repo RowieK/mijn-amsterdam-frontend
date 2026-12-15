@@ -648,6 +648,19 @@ describe('klantcontact-route-handlers', () => {
       );
     });
 
+    test.each(['Z-24-1', 'THEMA_' + 'a'.repeat(43)])(
+      'weigert een voorkeur met referentie %s via de algemene verwijderroute',
+      async (referentie) => {
+        fetchContactgegevens.mockResolvedValue(
+          apiSuccessResult([getContactgegeven({ id: '3', referentie })])
+        );
+        req.body = { id: '3' };
+        await handleDeleteContactgegeven(req, res);
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(deleteContactgegeven).not.toHaveBeenCalled();
+      }
+    );
+
     test('weigert met 403 het id van een ander (niet in het eigen profiel) en verwijdert niets', async () => {
       req.body = { id: 'van-een-ander' };
 

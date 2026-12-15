@@ -300,7 +300,7 @@ export function createProfielserviceBackend({
         zaakIdentificatie
       ),
     // Ook de zaken zelf komen uit Open Zaak.
-    fetchZaken: (authProfileAndToken) =>
-      fetchZaakVoorkeurZaken(openZaak, authProfileAndToken),
+    fetchZaken: (authProfileAndToken, gewijzigdeZaken) =>
+      fetchZaakVoorkeurZaken(openZaak, authProfileAndToken, gewijzigdeZaken),
   };
 }

@@ -1,5 +1,7 @@
 # Zaak aangemaakt
 
+> Het diagram hieronder beschrijft de OMC met zaakreferenties. Voor sms per thema (story 85) moet de OMC de themareferentie lezen en wijzigingen per persoon en thema bundelen. De bestaande selectie per zaak doet dat nog niet.
+
 Dit scenario wordt geactiveerd wanneer een nieuwe zaak voor een burger of organisatie wordt geopend.
 
 > Dit is de OMC-documentatie van het scenario "Zaak aangemaakt", aangevuld met de aansluiting van de profielservice (team 1). Onze aanvullingen staan in de sectie [Aansluiting profielservice](#aansluiting-profielservice-team-1) en in de oranje blokken van het sequence diagram.

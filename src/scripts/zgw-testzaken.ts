@@ -30,7 +30,7 @@ import {
   joinApiUrl,
 } from '../server/helpers/zgw-api-helpers.ts';
 import type { GemeenteKlantcontactConfig } from '../server/services/klantcontact/klantcontact-backend-types.ts';
-import { isZaakContactgegeven } from '../server/services/klantcontact/klantcontact-helpers.ts';
+import { heeftVoorkeurReferentie } from '../server/services/klantcontact/klantcontact-helpers.ts';
 import {
   fetchPartij,
   getDigitaleAdressen,
@@ -146,7 +146,7 @@ async function getStatusInOpenKlant(
     (digitaalAdres) =>
       digitaalAdres.soortDigitaalAdres === 'email' &&
       !!digitaalAdres.verificatieDatum &&
-      !isZaakContactgegeven(digitaalAdres)
+      !heeftVoorkeurReferentie(digitaalAdres)
   );
 
   return `partij in Open Klant, ${heeftGeverifieerdEmail ? 'met' : 'zonder'} geverifieerd e-mailadres`;

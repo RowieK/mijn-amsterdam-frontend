@@ -165,8 +165,64 @@ describe('KlantContactThema', () => {
     ).toBeInTheDocument();
   });
 
-  describe('zaakvoorkeuren per thema', () => {
+  test('bij uitval van OpenZaak blijven contactgegevens zichtbaar met een melding', () => {
+    const KlantContactThema = createMijnContactThemaComponent(
+      getState({
+        communicatievoorkeuren: {
+          standaardContactgegevens: {},
+          themasOnvolledig: true,
+        },
+      })
+    );
+    const screen = render(<KlantContactThema />);
+    expect(screen.getByText(/Een deel van uw thema’s/)).toBeVisible();
+    expect(
+      screen.getByRole('heading', { name: 'Mijn contactgegevens' })
+    ).toBeVisible();
+  });
+
+  test('toont één sms-keuze voor twee zaken van hetzelfde OpenZaak-type', async () => {
+    const user = userEvent.setup();
+    const themaId = 'OPENZAAK_ZAKEN_PARKEREN';
+    const contactgegeven = {
+      id: 'mobiel',
+      type: 'Telefoonnummer',
+      value: '0612345678',
+      isVerified: true,
+    };
+    const KlantContactThema = createMijnContactThemaComponent(
+      getState({
+        communicatievoorkeuren: {
+          standaardContactgegevens: { Telefoonnummer: contactgegeven },
+          themaKeuzeThemaIds: [themaId],
+          themaKanaalVoorkeuren: [{ themaId, contactgegeven }],
+          zaakKanaalVoorkeuren: [],
+          zaken: ['ZAAK-1', 'ZAAK-2'].map((zaakIdentificatie) => ({
+            zaakIdentificatie,
+            omschrijving: 'Aanvraag',
+            zaaktype: { identificatie: 'PARKEREN', omschrijving: 'Parkeren' },
+          })),
+        },
+      })
+    );
+    const screen = render(<KlantContactThema />);
+    const row = screen.getByRole('row', { name: /Parkeren/ });
+    expect(within(row).getAllByRole('cell')[2]).toHaveTextContent(
+      'sms: 0612345678'
+    );
+    await user.click(within(row).getByRole('button', { name: 'wijzig' }));
+    expect(
+      screen.getByRole('group', { name: 'Alle zaken van Parkeren' })
+    ).toBeVisible();
+    expect(screen.getByRole('radio', { name: /SMS/ })).toBeChecked();
+    expect(screen.queryByText(/ZAAK-[12]/)).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Opslaan' })).toHaveLength(1);
+  });
+
+  describe('oude zaakmodus', () => {
     const ZAAK_IDENTIFICATIE = 'ZAAK-2026-0000000166';
+    const originalThemavoorkeurenToggle =
+      themaConfig.featureToggle.themavoorkeuren.active;
     const originalZaakvoorkeurenToggle =
       themaConfig.featureToggle.zaakvoorkeuren.active;
 
@@ -199,6 +255,9 @@ describe('KlantContactThema', () => {
     }
 
     beforeEach(() => {
+      (
+        themaConfig.featureToggle.themavoorkeuren as { active: boolean }
+      ).active = false;
       (themaConfig.featureToggle.zaakvoorkeuren as { active: boolean }).active =
         true;
     });
@@ -206,6 +265,9 @@ describe('KlantContactThema', () => {
     afterEach(() => {
       (themaConfig.featureToggle.zaakvoorkeuren as { active: boolean }).active =
         originalZaakvoorkeurenToggle;
+      (
+        themaConfig.featureToggle.themavoorkeuren as { active: boolean }
+      ).active = originalThemavoorkeurenToggle;
     });
 
     test('shows the default email and phone number without zaken', () => {
@@ -281,34 +343,6 @@ describe('KlantContactThema', () => {
         })
       ).not.toBeInTheDocument();
     });
-
-    test.each([
-      { naam: 'kent', themaKeuzeThemaIds: ['OPENZAAK_ZAKEN'], verwacht: true },
-      { naam: 'niet kent', themaKeuzeThemaIds: undefined, verwacht: false },
-    ])(
-      'offers a keuze voor het hele thema only if the BFF $naam that thema',
-      async ({ themaKeuzeThemaIds, verwacht }) => {
-        const user = userEvent.setup();
-        const KlantContactThema = createMijnContactThemaComponent(
-          getStateWithOpenZaakZaak([], themaKeuzeThemaIds)
-        );
-        const screen = render(<KlantContactThema />);
-
-        const row = within(
-          screen.getByRole('table', {
-            name: 'Mijn communicatievoorkeuren per thema',
-          })
-        ).getByRole('row', { name: /Zaken/ });
-        await user.click(within(row).getByRole('button', { name: 'wijzig' }));
-
-        expect(
-          screen.queryByRole('group', { name: 'Alle zaken van Zaken' }) !== null
-        ).toBe(verwacht);
-        expect(
-          screen.getByRole('group', { name: new RegExp(ZAAK_IDENTIFICATIE) })
-        ).toBeInTheDocument();
-      }
-    );
 
     test('shows the zaken from Open Zaak as a thema, following the standaardinstelling by default', () => {
       const KlantContactThema = createMijnContactThemaComponent(

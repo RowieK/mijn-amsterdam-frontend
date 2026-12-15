@@ -34,7 +34,12 @@ async function handleResponse<T>(
       const error =
         `HTTP Error: Request to ${response.url} failed with status ${response.status} ${responseJson && 'message' in responseJson ? `message: ${responseJson.message}` : ''}`.trim();
 
-      throw new Error(error);
+      // Formulieren kunnen een passende melding tonen zonder de technische fouttekst te tonen.
+      return apiErrorResult(
+        error,
+        null,
+        response.ok ? undefined : response.status
+      );
     }
 
     if (responseJson.status === 'POSTPONE') {
@@ -68,7 +73,7 @@ async function handleResponse<T>(
  * @param init Payload can be a regular object and will be converted to URLSearchParams. The provided body however, takes precedence over payload.
  * @returns
  */
-export async function sendFormPostRequest<T, P = any>(
+export async function sendFormPostRequest<T, P = unknown>(
   url: string | URL,
   init?: RequestInitWithPayload<P>
 ): ApiFetchResponse<T> {
@@ -93,7 +98,7 @@ export async function sendFormPostRequest<T, P = any>(
  * @param init Payload can be a regular object and will be converted to URLSearchParams. The provided body however, takes precedence over payload.
  * @returns
  */
-export async function sendJSONPostRequest<T, P = any>(
+export async function sendJSONPostRequest<T, P = unknown>(
   url: string | URL,
   init?: RequestInitWithPayload<P>
 ): ApiFetchResponse<T> {
@@ -143,7 +148,7 @@ export type BffApiState<D> = {
   isLoading: boolean;
 };
 
-export type BFFApiHook<T, P = any> = BffApiState<ApiResponse<T>> & {
+export type BFFApiHook<T, P = unknown> = BffApiState<ApiResponse<T>> & {
   fetch: (
     url?: UrlOrString | RequestInitWithPayload<P>,
     init_?: RequestInitWithPayload<P>
@@ -194,7 +199,7 @@ export const useBffApiStateStore = create<BFFApiStore>((set, get) => ({
   has: (key) => key in get(),
 }));
 
-export function useBffApi<T, P = any>(
+export function useBffApi<T, P = unknown>(
   cacheKey: string | null | undefined,
   options?: BffApiOptions<T, P>
 ): BFFApiHook<T | null, P> {

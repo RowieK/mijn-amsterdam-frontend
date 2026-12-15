@@ -47,8 +47,7 @@ const themaScope = {
   dienstNaam: 'test-dienst',
 };
 
-// Amsterdam kent (nog) geen thema met een themakeuze. De handlers lezen de config van de BFF zelf, dus zetten
-// de tests daar tijdelijk een thema in.
+// Voor de profielservice gebruiken deze tests één vooraf geconfigureerd thema.
 const amsterdamThemaVoorkeur = klantcontactConfig.themaVoorkeur;
 
 beforeAll(() => {
@@ -130,6 +129,10 @@ describe('handleSetThemaKanaalVoorkeur', () => {
     },
     { naam: 'kanaal ontbreekt', body: { kanaal: undefined } },
     { naam: 'kanaal niet toegestaan', body: { kanaal: 'Postadres' } },
+    {
+      naam: 'vast telefoonnummer voor sms',
+      body: { kanaal: 'Telefoonnummer', value: '0201234567' },
+    },
     { naam: 'value ontbreekt', body: { value: undefined } },
   ])('geeft 400 zonder backend-aanroepen: $naam', async ({ body }) => {
     req.body = { ...req.body, ...body };
@@ -198,6 +201,104 @@ describe('handleSetThemaKanaalVoorkeur', () => {
     expect(res.send).toHaveBeenCalledWith(
       apiSuccessResult({ themaId: THEMA, contactgegeven: nieuwContactgegeven })
     );
+  });
+
+  test('zet een geverifieerd mobiel nummer als voorkeur voor het thema', async () => {
+    const nummer = getContactgegeven({
+      type: 'Telefoonnummer',
+      waarde: '06 1234 5678',
+    });
+    fetchContactgegevens.mockResolvedValue(apiSuccessResult([nummer]));
+    const opgeslagen = transformContactgegevenSource(
+      { ...nummer, id: 'themanummer', waarde: '+31612345678' },
+      'Telefoonnummer'
+    );
+    createContactgegeven.mockResolvedValue(apiSuccessResult(opgeslagen));
+    req.body = {
+      themaId: THEMA,
+      kanaal: 'Telefoonnummer',
+      value: nummer.waarde,
+    };
+
+    await handleSetThemaKanaalVoorkeur(req, res);
+
+    expect(createContactgegeven).toHaveBeenCalledWith(
+      res.locals.authProfileAndToken,
+      'Telefoonnummer',
+      nummer.waarde,
+      { isDefault: false, scope: themaScope }
+    );
+    expect(res.send).toHaveBeenCalledWith(
+      apiSuccessResult({
+        themaId: THEMA,
+        contactgegeven: opgeslagen,
+        smsBevestigingMislukt: true,
+      })
+    );
+  });
+
+  test.each([
+    {
+      naam: 'een ongeverifieerd nummer',
+      nummer: '0612345678',
+      geverifieerd: false,
+    },
+    {
+      naam: 'een nummer buiten het profiel',
+      nummer: '0687654321',
+      geverifieerd: true,
+    },
+  ])('weigert $naam als sms-voorkeur', async ({ nummer, geverifieerd }) => {
+    fetchContactgegevens.mockResolvedValue(
+      apiSuccessResult([
+        getContactgegeven({
+          type: 'Telefoonnummer',
+          waarde: '0612345678',
+          isGeverifieerd: geverifieerd,
+        }),
+      ])
+    );
+    req.body = { themaId: THEMA, kanaal: 'Telefoonnummer', value: nummer };
+
+    await handleSetThemaKanaalVoorkeur(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(createContactgegeven).not.toHaveBeenCalled();
+  });
+
+  test('gebruikt de zaaktypen van de ingelogde gebruiker voor de themakeuze', async () => {
+    vi.spyOn(klantcontactBackend, 'fetchZaken').mockResolvedValue(
+      apiSuccessResult([
+        {
+          zaakIdentificatie: 'ZAAK-1',
+          omschrijving: 'Aanvraag',
+          zaaktype: { identificatie: 'PARKEREN', omschrijving: 'Parkeren' },
+        },
+      ])
+    );
+    const origineel = klantcontactConfig.themaVoorkeurUitOpenZaak;
+    klantcontactConfig.themaVoorkeurUitOpenZaak = true;
+
+    try {
+      req.body.themaId = 'OPENZAAK_ZAKEN_AFVAL';
+      await handleSetThemaKanaalVoorkeur(req, res);
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(createContactgegeven).not.toHaveBeenCalled();
+
+      req.body.themaId = 'OPENZAAK_ZAKEN_PARKEREN';
+      await handleSetThemaKanaalVoorkeur(req, res);
+      expect(createContactgegeven).toHaveBeenCalledWith(
+        res.locals.authProfileAndToken,
+        'Email',
+        GEVERIFIEERD_ADRES,
+        {
+          isDefault: false,
+          scope: { dienstverlenerNaam: 'openzaak', dienstNaam: 'PARKEREN' },
+        }
+      );
+    } finally {
+      klantcontactConfig.themaVoorkeurUitOpenZaak = origineel;
+    }
   });
 
   test('vervangt een bestaande themakeuze: eerst aanmaken, dan verwijderen', async () => {
