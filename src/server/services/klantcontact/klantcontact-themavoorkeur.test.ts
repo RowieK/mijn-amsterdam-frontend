@@ -113,7 +113,7 @@ const zaakAdresMetScope = getContactgegeven({
 const nieuwContactgegeven = transformContactgegevenSource(
   getContactgegeven({
     id: 'nieuw',
-    waarde: 'nieuw@example.org',
+    waarde: standaardAdres.waarde,
     isGeverifieerd: false,
     isDefault: false,
     scopes: [getScope('test-dienst-a')],
@@ -226,7 +226,7 @@ describe('setThemaKanaalVoorkeur', () => {
   const payload = {
     themaId: 'test-thema-a',
     kanaal: 'Email',
-    value: 'nieuw@example.org',
+    value: 'standaard@example.org',
   } as const;
 
   it.each([
@@ -308,7 +308,7 @@ describe('setThemaKanaalVoorkeur', () => {
     expect(backend.createContactgegeven).toHaveBeenCalledWith(
       authProfileAndToken,
       'Email',
-      'nieuw@example.org',
+      'standaard@example.org',
       { isDefault: false, scope: SCOPE_A }
     );
     expect(backend.deleteContactgegeven).not.toHaveBeenCalled();
@@ -372,7 +372,7 @@ describe('setThemaKanaalVoorkeur', () => {
     const backend = getBackend({
       fetchContactgegevens: vi
         .fn()
-        .mockResolvedValue(apiSuccessResult([themaAdresA])),
+        .mockResolvedValue(apiSuccessResult([standaardAdres, themaAdresA])),
       createContactgegeven: vi
         .fn()
         .mockResolvedValue(apiErrorResult('Aanmaken mislukt', null)),
@@ -393,7 +393,7 @@ describe('setThemaKanaalVoorkeur', () => {
     const backend = getBackend({
       fetchContactgegevens: vi
         .fn()
-        .mockResolvedValue(apiSuccessResult([themaAdresA])),
+        .mockResolvedValue(apiSuccessResult([standaardAdres, themaAdresA])),
       deleteContactgegeven: vi
         .fn()
         .mockResolvedValue(apiErrorResult('Verwijderen mislukt', null)),
@@ -407,6 +407,16 @@ describe('setThemaKanaalVoorkeur', () => {
     );
 
     expect(response.status).toBe('ERROR');
+    expect(backend.deleteContactgegeven).toHaveBeenNthCalledWith(
+      1,
+      authProfileAndToken,
+      'thema-a'
+    );
+    expect(backend.deleteContactgegeven).toHaveBeenNthCalledWith(
+      2,
+      authProfileAndToken,
+      'nieuw'
+    );
   });
 
   describe('bevestigingsmail', () => {
@@ -425,7 +435,7 @@ describe('setThemaKanaalVoorkeur', () => {
       expect(notifyClient.verstuurEmail).toHaveBeenCalledWith(
         'themavoorkeurEmail',
         {
-          emailAdres: 'nieuw@example.org',
+          emailAdres: 'standaard@example.org',
           personalisation: { thema: 'test-thema-a', kanaal: 'e-mail' },
         }
       );
@@ -495,7 +505,7 @@ describe('setThemaKanaalVoorkeur', () => {
       expect(response.status).toBe('OK');
       expect(logger.error).toHaveBeenCalledTimes(1);
       expect(logged).toContain('themavoorkeurEmail');
-      expect(logged).not.toContain('nieuw@example.org');
+      expect(logged).not.toContain('standaard@example.org');
     });
   });
 });

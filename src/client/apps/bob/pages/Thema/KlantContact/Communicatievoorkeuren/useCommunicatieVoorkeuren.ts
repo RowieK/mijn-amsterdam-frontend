@@ -15,6 +15,7 @@ import type {
   ZaakKanaalVoorkeurFrontend,
   ZaakKanaalVoorkeurPayloadFrontend,
 } from '../../../../../../../server/services/klantcontact/klantcontact-profieldienst-types.ts';
+import type { ApiResponse } from '../../../../../../../universal/helpers/api.ts';
 import {
   capitalizeFirstLetter,
   lowercaseFirstLetter,
@@ -258,10 +259,7 @@ export function useVerwijderZaakKanaalVoorkeur(zaakIdentificatie: string) {
 }
 
 export function useSetThemaKanaalVoorkeur(
-  onCallback: (
-    voorkeur: ThemaKanaalVoorkeurFrontend | null,
-    success: boolean
-  ) => void,
+  onCallback: (response: ApiResponse<ThemaKanaalVoorkeurFrontend>) => void,
   themaId: string
 ) {
   // Een eigen cacheKey per thema, om dezelfde reden als bij de zaakvoorkeuren.
@@ -281,7 +279,7 @@ export function useSetThemaKanaalVoorkeur(
               voorkeur,
             ]);
           }
-          onCallback(voorkeur ?? null, response.status === 'OK');
+          onCallback(response);
           return response;
         }
       );

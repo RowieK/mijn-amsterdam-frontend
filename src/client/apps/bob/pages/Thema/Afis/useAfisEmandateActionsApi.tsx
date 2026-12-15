@@ -14,21 +14,19 @@ import {
   useBffApi,
   sendFetchRequest,
   sendFormPostRequest,
-  type RequestInitWithPayload,
 } from '../../../../../hooks/api/useBffApi.ts';
+
+type SignRequestPayload = { isReplacement: string };
 
 function useRedirectUrlApi(
   eMandate: AfisEMandateFrontend,
   payloadStorage: ReturnType<typeof useSignRequestPayloadStorage>
 ) {
-  const api = useBffApi<AfisEMandateSignRequestResponse>(
+  const api = useBffApi<AfisEMandateSignRequestResponse, SignRequestPayload>(
     eMandate.signRequestUrl,
     {
       fetchImmediately: false,
-      sendRequest: async (
-        url,
-        init?: RequestInitWithPayload<{ isReplacement: string }>
-      ) => {
+      sendRequest: async (url, init) => {
         return sendFetchRequest<AfisEMandateSignRequestResponse>(url).then(
           (response) => {
             if (response.content?.redirectUrl) {

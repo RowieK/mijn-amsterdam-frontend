@@ -144,31 +144,29 @@ Uitgangspunten:
 | `profielservice` | Amsterdam | Zet de bestaande calls uit `klantcontact-profieldienst.ts` achter de interface. Eerst te bouwen, want die infrastructuur bestaat al. |
 | `openklant` | Gemeenten zonder profielservice | Praat direct met de Klantinteracties API: partij zoeken op BSN of KVK (`partijIdentificator`), `DigitaalAdres` aanmaken en verwijderen. Verificatie is een aparte stap (open punt 11). Pas bouwen als blijkt dat de profielservice niet herbruikbaar is (open punt 8). |
 
-### Ontwerp van de zaakvoorkeur
+### Eerder ontwerp van de zaakvoorkeur
 
 - **Eerst via de profielservice (Amsterdam-adapter).** Dan blijven auth, caching en foutafhandeling (`requestData`, `getCustomApiConfig`) gelijk. Voorwaarde: de profielservice geeft `referentie` door en terug (open punt 1). Lukt dat niet, dan wordt de `openklant`-adapter de eerste.
 - **Een zaakvoorkeur is een contactgegeven met `referentie`.** De bestaande `createContactgegeven` en `deleteContactgegeven` worden hergebruikt.
 - **Zaakgebonden adressen tellen niet als standaardadres.** `getMostRecentByContactgegevenType` moet contactgegevens met een `referentie` overslaan, anders verschijnt een zaakadres als "Mijn contactgegevens".
 - **Per zaak maximaal één adres.** Bij wijzigen eerst het nieuwe zaakadres aanmaken en daarna het oude verwijderen (story #52). Zo is er nooit een moment zonder zaakadres, en blijft het oude adres staan als er iets misgaat. De OMC pakt het eerste adres met een overeenkomende `referentie`, dus duplicaten maken het gedrag onvoorspelbaar. `setZaakKanaalVoorkeur` ruimt daarom alle adressen met dezelfde `referentie` op.
 - **Alleen geverifieerde adressen.** De BFF controleert dit, niet alleen de UI.
-- **Feature toggle** `KLANT_CONTACT.zaakvoorkeuren` (nieuw, in `src/server/config/feature-toggles.ts`, aan buiten productie).
+- De code is bewaard. `KLANT_CONTACT.zaakvoorkeuren` staat uit en kan alleen werken als de themamodus uit staat.
 
 ### Ontwerp van de themavoorkeur
 
-Een gebruiker kan zijn kanaal ook voor een heel thema instellen, zodat hij niet bij elke zaak opnieuw hoeft te kiezen.
+Sinds story 85 kiest de gebruiker één kanaal voor alle zaken met dezelfde `zaaktype.identificatie` in OpenZaak.
 
-- **Voorrang: zaak, dan thema, dan standaard.** `bepaalEffectieveVoorkeur` (`klantcontact-thema-voorkeur.ts`) is pure logica en bepaalt per zaak welk niveau geldt. De UI toont dat niveau ("ingesteld voor het hele thema") en de zaakkeuze kan de themakeuze volgen.
-- **Een themakeuze is een contactgegeven met een `scope` en zonder `referentie`.** De profielservice kent al `scopes` (`{ dienstverlenerNaam, dienstNaam }`). `createContactgegeven` stuurt de scope mee. Een adres met `referentie` is een zaakkeuze, een adres met alleen een scope is een themakeuze, de rest is een standaardadres. `getThemaId` leest dat onderscheid uit de config (`themaVoorkeur.scopes`).
+- De themamodus gebruikt de themakeuze of toont de standaardinstelling. Eerdere zaakvoorkeuren blijven buiten gebruik.
+- De profielservice gebruikt de scope `{ dienstverlenerNaam, dienstNaam }`. De OpenKlant-adapter zet de scope om naar een vaste `THEMA_…`-referentie op een digitaal adres van de partij.
 - **Themakeuzes tellen niet als standaardadres.** `fetchCommunicatievoorkeuren` haalt ze uit `standaardContactgegevens` (`withoutThemaContactgegevens`) en geeft ze apart terug als `themaKanaalVoorkeuren`, anders verschijnt een themaadres onder "Mijn contactgegevens".
-- **Per thema maximaal één adres.** Net als bij een zaak: eerst het nieuwe adres aanmaken, dan het oude verwijderen (`setThemaKanaalVoorkeur`).
+- **Eén voorkeur per thema.** De BFF wijzigt een bestaand themaadres via `PATCH`. Bij een onduidelijk antwoord leest de BFF het adres opnieuw. Alleen als OpenKlant een wissel tussen sms en e-mail met HTTP 400 of 422 afwijst, probeert de BFF een nieuw adres voor het andere kanaal met dezelfde themareferentie aan te maken. De BFF controleert beide adressen bij dezelfde partij voordat hij het oude verwijdert.
+- **Herstel bij een onderbroken wissel.** Na een fout bij het verwijderen controleert de BFF welke adressen nog bestaan. Als beide ongewijzigd aanwezig zijn, probeert de BFF alleen het zojuist aangemaakte adres weer te verwijderen. Bij een onduidelijke uitkomst volgt geen bevestiging. Zolang er twee adressen voor hetzelfde thema staan, slaat de sms-verwerking het thema over. Het formulier vraagt dan om één keuze. De BFF hergebruikt het adres van het gekozen kanaal en verwijdert na controle het andere themaadres.
 - **Welke kanalen per thema** staat in de config (`themaVoorkeur.kanalen`, hergebruik van `validateScopeKeuze` uit #39: maximaal één kanaal, privacy by default). `Telefoonnummer` hoort bij het scopekanaal `Sms`.
-- **Alleen een geverifieerd standaardadres van de gebruiker** mag als themakeuze dienen. De BFF controleert dit, niet alleen de UI.
-- **Routes:** `POST /services/klantcontact/themavoorkeur/set` en `/delete`, achter dezelfde feature toggle als de zaakvoorkeuren (`KLANT_CONTACT.zaakvoorkeuren`). Er is geen zaakcontrole nodig, want een thema is geen zaak.
+- **Alleen een geverifieerd profieladres van de gebruiker** mag als themakeuze dienen. De BFF controleert dit ook bij het opslaan.
+- De routes `POST /services/klantcontact/themavoorkeur/set` en `/delete` vallen onder `KLANT_CONTACT.themavoorkeuren`. Bij OpenKlant controleert de BFF het thema via de eigen open zaken in OpenZaak.
 
-Aannames die nog bevestigd moeten worden:
-
-- **`dienstNaam` van Erfpacht is `erfpacht`.** Dat is een aanname in de Amsterdam-config en moet overeenkomen met hoe de profielservice de dienst noemt.
-- **Of de OMC de themakeuze gebruikt.** De OMC kiest een adres via `referentie`, dan `voorkeursDigitaalAdres`, dan `isStandaardAdres`. Er is geen themaniveau. Een themakeuze heeft dus alleen effect op notificaties als de OpenKlant-extensie van de keten de scope meeleest. Dit is nog niet bevestigd (open punt hieronder).
+De koppeling met de externe OMC staat nog open. Bij de ketentest moet de OMC de themareferentie gebruiken en wijzigingen bundelen. Het eerdere ontwerp per zaak hieronder beschrijft de oorspronkelijke werkpakketten.
 
 ## 5. Werkpakketten
 

@@ -1,5 +1,8 @@
+import { createHash } from 'node:crypto';
+
 import type { GemeenteKlantcontactConfig } from './klantcontact-backend-types.ts';
 import type {
+  ContactGegevenScopeSource,
   ContactgegevenFrontend,
   ContactgegevenSource,
   ContactgegevenType,
@@ -62,12 +65,27 @@ export function transformContactgegevenSource(
   };
 }
 
-// `portaalvoorkeur` past in het patroon, maar een zaakvoorkeur met die referentie zou het voorkeursadres van de
-// partij overschrijven of verwijderen.
+// OpenKlant heeft geen scope-veld. Deze vaste referentie van 49 tekens past ook
+// bij lange zaaktypen en bevat geen persoonsgegeven, zaaknummer of versie-URL.
+const THEMA_REFERENTIE = /^THEMA_[A-Za-z0-9_-]{43}$/;
+
+export function getThemaReferentie({
+  dienstverlenerNaam,
+  dienstNaam,
+}: ContactGegevenScopeSource): string {
+  const hash = createHash('sha256')
+    .update(JSON.stringify([dienstverlenerNaam, dienstNaam]))
+    .digest('base64url');
+
+  return `THEMA_${hash}`;
+}
+
+// Ook als de oude zaakroutes later weer aan gaan, mogen ze geen partij- of themaadres wijzigen.
 export function isValidZaakReferentie(referentie: string): boolean {
   return (
     referentie.length <= ZAAK_REFERENTIE_PATTERN.maxLength &&
     ZAAK_REFERENTIE_PATTERN.pattern.test(referentie) &&
+    !THEMA_REFERENTIE.test(referentie) &&
     referentie !== PORTAALVOORKEUR_REFERENTIE
   );
 }
@@ -102,14 +120,24 @@ function isZaakKanaal(
   );
 }
 
-// Een contactgegeven met een referentie hoort bij een zaak en niet bij de partij, behalve de `portaalvoorkeur`.
+// Zowel oude zaakadressen als themaadressen blijven buiten het profiel, ook bij uitval van OpenZaak.
 // OpenKlant geeft een lege string als er geen referentie is.
-export function isZaakContactgegeven(
+export function heeftVoorkeurReferentie(
   contactgegeven: Pick<ContactgegevenSource, 'referentie'>
 ): boolean {
   return (
     !!contactgegeven.referentie &&
     contactgegeven.referentie !== PORTAALVOORKEUR_REFERENTIE
+  );
+}
+
+// Alleen de oude zaakmodus gebruikt deze selectie.
+export function isZaakContactgegeven(
+  contactgegeven: Pick<ContactgegevenSource, 'referentie'>
+): boolean {
+  return (
+    heeftVoorkeurReferentie(contactgegeven) &&
+    !THEMA_REFERENTIE.test(contactgegeven.referentie ?? '')
   );
 }
 
@@ -137,16 +165,25 @@ export function getZaakKanaalVoorkeuren(
 }
 
 // Het thema waarvoor een contactgegeven een keuze is, volgens de scopes in de config van de gemeente.
-// Een contactgegeven met een referentie is een zaakadres en hoort niet bij een thema.
+// De profielservice geeft scopes mee. OpenKlant geeft de vaste referentie terug.
 export function getThemaId(
   config: GemeenteKlantcontactConfig,
   contactgegeven: ContactgegevenSource
 ): string | null {
-  if (!config.themaVoorkeur || isZaakContactgegeven(contactgegeven)) {
+  if (!config.themaVoorkeur) {
     return null;
   }
 
   const { scopes } = config.themaVoorkeur;
+
+  const { referentie } = contactgegeven;
+  if (referentie && heeftVoorkeurReferentie(contactgegeven)) {
+    return THEMA_REFERENTIE.test(referentie)
+      ? (Object.keys(scopes).find(
+          (id) => getThemaReferentie(scopes[id]) === referentie
+        ) ?? null)
+      : null;
+  }
 
   return (
     Object.keys(scopes).find((themaId) =>
@@ -157,9 +194,7 @@ export function getThemaId(
   );
 }
 
-// De thema's waarvoor de BFF een themakeuze accepteert: met een dienst (scope) en minstens één kanaal dat de
-// klant kan kiezen (een zaakkanaal dat ook voor het thema is toegestaan). Voor elk ander thema weigert de BFF
-// de keuze, dus toont de frontend die daar niet.
+// Een thema is instelbaar als het een scope heeft en minstens één ondersteund kanaal toestaat.
 export function getThemaKeuzeThemaIds(
   config: GemeenteKlantcontactConfig
 ): string[] {
@@ -170,7 +205,7 @@ export function getThemaKeuzeThemaIds(
   }
 
   return Object.keys(themaVoorkeur.scopes).filter((themaId) =>
-    config.zaakVoorkeur.kanalen.some(
+    (['Email', 'Telefoonnummer'] as const).some(
       (kanaal) =>
         validateThemaKeuze(themaVoorkeur.kanalen, themaId, kanaal).valid
     )
@@ -234,7 +269,7 @@ export function getAllByContactgegevenType(
   return contactgegevens.content
     .filter(
       (contact) =>
-        contact.type === contactgegevenType && !isZaakContactgegeven(contact)
+        contact.type === contactgegevenType && !heeftVoorkeurReferentie(contact)
     )
     .toSorted((a, b) =>
       String(b.lastUpdated).localeCompare(String(a.lastUpdated))
@@ -269,7 +304,7 @@ export function getMostRecentByContactgegevenType(
   // Volgorde: geverifieerd, dan het standaardadres, dan het nieuwste. OpenKlant geeft geen datums, dus daar
   // beslist `isStandaardAdres` (isDefault). De sortering is stabiel: de laatste sortering weegt het zwaarst.
   const contactgegeven = contactgegevens.content
-    .filter((contact) => !isZaakContactgegeven(contact))
+    .filter((contact) => !heeftVoorkeurReferentie(contact))
     .toSorted((a, b) =>
       String(b.lastUpdated).localeCompare(String(a.lastUpdated))
     )
@@ -284,22 +319,23 @@ export function getMostRecentByContactgegevenType(
 
 export { isValidEmail } from '../../../universal/helpers/email.ts';
 
-// Een afgesloten zaak (met einddatum) krijgt geen nieuwe status meer, dus ook geen notificatie.
+// Mijn contact toont alleen open zaken. Een laatste status kan binnenkomen na afsluiting.
 function isOpenZaak(zaak: ZaakMetRollenSource): boolean {
   return !zaak.einddatum;
 }
 
-// Alleen de open zaken. Zonder omschrijving tonen we de identificatie.
+// Zonder omschrijving tonen we de identificatie.
 export function toZaakVoorkeurZaken(
   zaken: ApiResponse<ZaakMetRollenSource[]>,
-  zaaktypen: Map<string, ZaaktypeSource> = new Map()
+  zaaktypen: Map<string, ZaaktypeSource> = new Map(),
+  selecteer = isOpenZaak
 ): ApiResponse<ZaakVoorkeurZaakFrontend[]> {
   if (zaken.status !== 'OK') {
     return zaken;
   }
 
   return apiSuccessResult(
-    zaken.content.filter(isOpenZaak).map((zaak) => {
+    zaken.content.filter(selecteer).map((zaak) => {
       const zaaktype = zaaktypen.get(zaak.zaaktype);
 
       return {
@@ -316,11 +352,11 @@ export function toZaakVoorkeurZaken(
   );
 }
 
-// De open zaken van de gebruiker uit Open Zaak, met hun zaaktype. Lukt het ophalen van een zaaktype niet, dan
-// blijft de zaak zichtbaar zonder zaaktype: de keuze per zaak hangt er niet van af.
+// Zonder bekend zaaktype blijft de zaak zichtbaar, maar kan de gebruiker geen themakeuze maken.
 export async function fetchZaakVoorkeurZaken(
   openZaak: OpenZaakConfig,
-  authProfileAndToken: AuthProfileAndToken
+  authProfileAndToken: AuthProfileAndToken,
+  gewijzigdeZaken?: ReadonlySet<string>
 ): Promise<ApiResponse<ZaakVoorkeurZaakFrontend[]>> {
   const zaken = await fetchZakenVanGebruiker(openZaak, authProfileAndToken);
 
@@ -328,10 +364,13 @@ export async function fetchZaakVoorkeurZaken(
     return zaken;
   }
 
+  const selecteer = gewijzigdeZaken
+    ? (zaak: ZaakMetRollenSource) => gewijzigdeZaken.has(zaak.identificatie)
+    : isOpenZaak;
   const zaaktypen = await fetchZaaktypen(
     openZaak,
-    zaken.content.filter(isOpenZaak).map((zaak) => zaak.zaaktype)
+    zaken.content.filter(selecteer).map((zaak) => zaak.zaaktype)
   );
 
-  return toZaakVoorkeurZaken(zaken, zaaktypen);
+  return toZaakVoorkeurZaken(zaken, zaaktypen, selecteer);
 }

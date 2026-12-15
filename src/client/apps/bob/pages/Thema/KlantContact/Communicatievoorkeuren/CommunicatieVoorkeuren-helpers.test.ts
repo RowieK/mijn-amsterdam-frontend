@@ -255,7 +255,7 @@ describe('getZaakThemaNotificaties', () => {
       });
     });
 
-    it('laat de keuze voor een zaak voorgaan op de themakeuze', () => {
+    it('laat een oude zaakkeuze de themakeuze niet overschrijven', () => {
       expect(
         getZaakThemaNotificaties(
           zaken,
@@ -264,7 +264,7 @@ describe('getZaakThemaNotificaties', () => {
         )
       ).toEqual({
         heeftStandaard: false,
-        kanalen: ['e-mail: a@example.com', 'sms: 0612345678'],
+        kanalen: ['sms: 0612345678'],
       });
     });
 

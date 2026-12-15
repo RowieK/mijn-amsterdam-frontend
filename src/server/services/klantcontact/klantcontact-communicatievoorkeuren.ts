@@ -1,4 +1,3 @@
-import { logger } from '../../logging.ts';
 import type {
   GemeenteKlantcontactConfig,
   KlantcontactBackend,
@@ -12,11 +11,11 @@ import {
   getThemaKeuzeThemaIds,
   getValidZaakReferentie,
   getZaakKanaalVoorkeuren,
+  heeftVoorkeurReferentie,
   isValidEmail,
-  isZaakContactgegeven,
+  transformContactgegevenSource,
   withoutThemaContactgegevens,
 } from './klantcontact-helpers.ts';
-import { normalizeTelefoonnummer } from './klantcontact-profieldienst.ts';
 import type {
   CommunicatievoorkeurenResponseFrontend,
   ContactgegevenType,
@@ -25,7 +24,11 @@ import type {
   ZaakKanaalVoorkeurFrontend,
   ZaakKanaalVoorkeurPayloadFrontend,
 } from './klantcontact-profieldienst-types.ts';
-import { featureToggle } from './klantcontact-service-config.ts';
+import { normalizeTelefoonnummer } from './klantcontact-profieldienst.ts';
+import {
+  featureToggle,
+  getKlantcontactConfigVoorZaken,
+} from './klantcontact-service-config.ts';
 import { validateThemaKeuze } from './klantcontact-thema-voorkeur.ts';
 import {
   apiErrorResult,
@@ -35,6 +38,7 @@ import {
 } from '../../../universal/helpers/api.ts';
 import { getFullAddress } from '../../../universal/helpers/brp.ts';
 import type { AuthProfileAndToken } from '../../auth/auth-types.ts';
+import { logger } from '../../logging.ts';
 import { fetchMyLocations } from '../bag/my-locations.ts';
 import type {
   EmailBericht,
@@ -60,18 +64,18 @@ async function stuurBevestigingsmail(
 }
 
 // Hetzelfde als bij de bevestigingsmail: een mislukte sms maakt de al opgeslagen voorkeur niet ongedaan.
-// Alleen het sjabloon en de foutmelding van de client worden gelogd, nooit het telefoonnummer.
+// Log alleen het sjabloon. Fouten van externe diensten kunnen contactgegevens bevatten.
 async function stuurBevestigingssms(
   notifyClient: NotifyClient,
   sjabloon: SjabloonNaam,
   bericht: SmsBericht
-): Promise<void> {
+): Promise<boolean> {
   try {
     await notifyClient.verstuurSms(sjabloon, bericht);
-  } catch (fout) {
-    logger.error(
-      `Bevestigingssms (sjabloon ${sjabloon}) versturen mislukt: ${fout instanceof Error ? fout.message : 'onbekende fout'}`
-    );
+    return true;
+  } catch {
+    logger.error(`Bevestigingssms (sjabloon ${sjabloon}) versturen mislukt`);
+    return false;
   }
 }
 
@@ -116,10 +120,11 @@ export async function meldContactgegevenWijziging(
       contactgegeven.id !== id &&
       contactgegeven.type === ContactgegevenTypes.Email &&
       contactgegeven.isGeverifieerd &&
-      !isZaakContactgegeven(contactgegeven) &&
+      !heeftVoorkeurReferentie(contactgegeven) &&
       !getThemaId(config, contactgegeven)
   );
-  const ontvanger = ontvangers.find(({ isDefault }) => isDefault) ?? ontvangers[0];
+  const ontvanger =
+    ontvangers.find(({ isDefault }) => isDefault) ?? ontvangers[0];
 
   if (!ontvanger) {
     return;
@@ -152,12 +157,14 @@ export const ContactgegevenTypeValues = Object.values(
 export async function fetchCommunicatievoorkeuren(
   authProfileAndToken: AuthProfileAndToken,
   backend: ProfielserviceBackend,
-  config?: GemeenteKlantcontactConfig
+  basisConfig?: GemeenteKlantcontactConfig
 ): Promise<ApiResponse<CommunicatievoorkeurenResponseFrontend>> {
   if (!featureToggle.communicatievoorkeuren) {
     return apiPostponeResult(null);
   }
 
+  const leesThemasUitOpenZaak =
+    featureToggle.themavoorkeuren && basisConfig?.themaVoorkeurUitOpenZaak;
   const [
     locationsResponse,
     contactgegevens,
@@ -167,10 +174,15 @@ export async function fetchCommunicatievoorkeuren(
     fetchMyLocations(authProfileAndToken),
     backend.fetchContactgegevens(authProfileAndToken),
     backend.fetchDienstverlener(authProfileAndToken),
-    featureToggle.zaakvoorkeuren
+    featureToggle.zaakvoorkeuren || leesThemasUitOpenZaak
       ? backend.fetchZaken(authProfileAndToken)
       : apiSuccessResult([]),
   ]);
+
+  const zaken = zakenResponse.status === 'OK' ? zakenResponse.content : [];
+  const config = leesThemasUitOpenZaak
+    ? getKlantcontactConfigVoorZaken(basisConfig, zaken)
+    : basisConfig;
 
   if (
     locationsResponse.status !== 'OK' &&
@@ -242,13 +254,24 @@ export async function fetchCommunicatievoorkeuren(
       standaardBron,
       ContactgegevenTypes.Email
     ),
-    zaakKanaalVoorkeuren: getZaakKanaalVoorkeuren(contactgegevens),
-    themaKanaalVoorkeuren: config
-      ? getThemaKanaalVoorkeuren(config, contactgegevens)
+    zaakKanaalVoorkeuren: featureToggle.zaakvoorkeuren
+      ? getZaakKanaalVoorkeuren(contactgegevens)
       : [],
-    themaKeuzeThemaIds: config ? getThemaKeuzeThemaIds(config) : [],
+    themaKanaalVoorkeuren:
+      featureToggle.themavoorkeuren && config
+        ? getThemaKanaalVoorkeuren(config, contactgegevens)
+        : [],
+    themaKeuzeThemaIds:
+      featureToggle.themavoorkeuren && config
+        ? getThemaKeuzeThemaIds(config)
+        : [],
     // Zonder zaken uit Open Zaak blijft de rest van de voorkeuren bruikbaar.
-    zaken: zakenResponse.status === 'OK' ? zakenResponse.content : [],
+    ...(leesThemasUitOpenZaak &&
+      (zakenResponse.status !== 'OK' ||
+        zaken.some(({ zaaktype }) => !zaaktype?.identificatie)) && {
+        themasOnvolledig: true,
+      }),
+    zaken,
   });
 }
 
@@ -264,9 +287,7 @@ function getThemaScope(config: GemeenteKlantcontactConfig, themaId: unknown) {
     : null;
 }
 
-// Zet de keuze voor alle zaken van een thema. Net als bij een zaak eerst het nieuwe adres aanmaken en dan
-// pas het oude verwijderen. Het adres hoort bij het thema (scope) en heeft geen referentie: een keuze
-// voor een zaak (met referentie) gaat daarom voor. Het nieuwe adres is ongeverifieerd.
+// Koppel het geverifieerde adres aan het thema. Werk een bestaand themaadres zo mogelijk direct bij.
 // Contactgegevens (waarde) komen niet in foutmeldingen of logs.
 export async function setThemaKanaalVoorkeur(
   authProfileAndToken: AuthProfileAndToken,
@@ -278,14 +299,32 @@ export async function setThemaKanaalVoorkeur(
   const scope = getThemaScope(config, themaId);
 
   if (!config.themaVoorkeur || !scope) {
-    return apiErrorResult('Onbekend thema', null);
+    return apiErrorResult('Onbekend thema', null, 400);
   }
 
   if (
-    !config.zaakVoorkeur.kanalen.includes(kanaal) ||
     !validateThemaKeuze(config.themaVoorkeur.kanalen, themaId, kanaal).valid
   ) {
-    return apiErrorResult('Kanaal is niet toegestaan voor dit thema', null);
+    return apiErrorResult(
+      'Kanaal is niet toegestaan voor dit thema',
+      null,
+      400
+    );
+  }
+
+  const telefoonnummer =
+    kanaal === ContactgegevenTypes.Telefoonnummer
+      ? normalizeTelefoonnummer(value)
+      : null;
+  if (telefoonnummer && telefoonnummer.status !== 'OK') {
+    return apiErrorResult(
+      'Voer een geldig Nederlands mobiel telefoonnummer in',
+      null,
+      400
+    );
+  }
+  if (kanaal === ContactgegevenTypes.Email && !isValidEmail(value.trim())) {
+    return apiErrorResult('Voer een geldig e-mailadres in', null, 400);
   }
 
   const contactgegevens =
@@ -295,49 +334,135 @@ export async function setThemaKanaalVoorkeur(
     return apiErrorResult('Ophalen van de contactgegevens mislukt', null);
   }
 
+  // Alleen een geverifieerd eigen adres mag als bron dienen. Oude zaak- en
+  // themaadressen mogen een verwijderd profieladres niet opnieuw activeren.
+  const bron = contactgegevens.content.find(
+    (contact) =>
+      contact.type === kanaal &&
+      contact.isGeverifieerd &&
+      !heeftVoorkeurReferentie(contact) &&
+      !getThemaId(config, contact) &&
+      (telefoonnummer
+        ? normalizeTelefoonnummer(contact.waarde).content ===
+          telefoonnummer.content
+        : contact.waarde === value)
+  );
+  if (!bron) {
+    return apiErrorResult(
+      'Kies een geverifieerd contactgegeven van uzelf',
+      null,
+      400
+    );
+  }
+
   const oudeContactgegevens = contactgegevens.content.filter(
     (contactgegeven) => getThemaId(config, contactgegeven) === themaId
   );
-
-  const nieuwContactgegeven = await backend.createContactgegeven(
-    authProfileAndToken,
-    kanaal,
-    value,
-    { isDefault: false, scope }
-  );
-
-  if (nieuwContactgegeven.status !== 'OK') {
-    return apiErrorResult('Aanmaken van de themavoorkeur mislukt', null);
+  const huidigeVoorkeur =
+    oudeContactgegevens.find((item) => item.type === kanaal) ??
+    oudeContactgegevens[0];
+  // Bij opnieuw opslaan van dezelfde keuze blijft er één adres en één bevestiging.
+  if (
+    oudeContactgegevens.length === 1 &&
+    huidigeVoorkeur.isGeverifieerd &&
+    huidigeVoorkeur.type === kanaal &&
+    (telefoonnummer
+      ? normalizeTelefoonnummer(huidigeVoorkeur.waarde).content ===
+        telefoonnummer.content
+      : huidigeVoorkeur.waarde === value)
+  ) {
+    return apiSuccessResult({
+      themaId,
+      contactgegeven: transformContactgegevenSource(huidigeVoorkeur, kanaal),
+    });
   }
 
+  // Bij een onderbroken kanaalwissel kan voor beide kanalen al een adres bestaan.
+  // Laat OpenKlant het gekozen adres behouden en alleen het andere kanaal opruimen.
+  const anderKanaal = oudeContactgegevens.find((item) => item.type !== kanaal);
+  const bijwerken =
+    oudeContactgegevens.length > 0 && backend.updateThemaContactgegeven;
+  const nieuwContactgegeven = bijwerken
+    ? await bijwerken(
+        authProfileAndToken,
+        huidigeVoorkeur.id,
+        scope,
+        kanaal,
+        bron.waarde,
+        oudeContactgegevens.length === 2 ? anderKanaal?.id : undefined
+      )
+    : await backend.createContactgegeven(
+        authProfileAndToken,
+        kanaal,
+        bron.waarde,
+        { isDefault: false, scope }
+      );
+
+  if (nieuwContactgegeven.status !== 'OK') {
+    const code =
+      nieuwContactgegeven.status === 'ERROR'
+        ? nieuwContactgegeven.code
+        : undefined;
+    const actie = bijwerken ? 'Wijzigen' : 'Aanmaken';
+    logger.warn(
+      `${actie} van themavoorkeur mislukt (backendstatus ${code ?? 'onbekend'})`
+    );
+    if (code === 400 || code === 422) {
+      return apiErrorResult('De themavoorkeur is geweigerd', null, 422);
+    }
+    return apiErrorResult(
+      `${actie} van de themavoorkeur mislukt`,
+      null,
+      code === 409 ? 409 : 502
+    );
+  }
+
+  const teVerwijderen = bijwerken ? [] : oudeContactgegevens;
   const deleteResponses = await Promise.all(
-    oudeContactgegevens.map((oud) =>
+    teVerwijderen.map((oud) =>
       backend.deleteContactgegeven(authProfileAndToken, oud.id)
     )
   );
 
   if (deleteResponses.some((response) => response.status !== 'OK')) {
+    // Bij een mislukte vervanging mag er geen tweede, tegenstrijdige keuze achterblijven.
+    const nieuwId = nieuwContactgegeven.content.id;
+    const herstel =
+      nieuwId &&
+      (await backend.deleteContactgegeven(authProfileAndToken, nieuwId));
     return apiErrorResult(
-      'Verwijderen van de oude themavoorkeur mislukt',
+      herstel && herstel.status === 'OK'
+        ? 'Verwijderen van de oude themavoorkeur mislukt'
+        : 'Herstellen van de oude themavoorkeur mislukt',
       null
     );
   }
 
+  const thema = config.themaVoorkeur.titels?.[themaId] ?? themaId;
   if (kanaal === ContactgegevenTypes.Email && notifyClient) {
     await stuurBevestigingsmail(notifyClient, 'themavoorkeurEmail', {
-      emailAdres: value,
-      personalisation: { thema: themaId, kanaal: 'e-mail' },
+      emailAdres: bron.waarde,
+      personalisation: { thema, kanaal: 'e-mail' },
     });
   }
+
+  // Eén bevestiging na opslag, ongeacht het aantal zaken binnen het thema.
+  const smsBevestigingMislukt =
+    telefoonnummer &&
+    (!notifyClient ||
+      !(await stuurBevestigingssms(notifyClient, 'themavoorkeurSms', {
+        telefoonnummer: telefoonnummer.content,
+        personalisation: { thema },
+      })));
 
   return apiSuccessResult({
     themaId,
     contactgegeven: nieuwContactgegeven.content,
+    ...(smsBevestigingMislukt && { smsBevestigingMislukt: true }),
   });
 }
 
-// Verwijdert de keuze voor een thema. Zaken zonder eigen keuze volgen daarna weer het standaardadres.
-// Een keuze voor een zaak blijft staan. Is er geen themakeuze, dan is het resultaat een succes.
+// Terug naar standaard geldt voor het hele thema. Oude zaakadressen blijven buiten gebruik.
 export async function deleteThemaKanaalVoorkeur(
   authProfileAndToken: AuthProfileAndToken,
   backend: KlantcontactBackend,
@@ -346,7 +471,7 @@ export async function deleteThemaKanaalVoorkeur(
   notifyClient?: NotifyClient
 ): Promise<ApiResponse<null>> {
   if (!getThemaScope(config, themaId)) {
-    return apiErrorResult('Onbekend thema', null);
+    return apiErrorResult('Onbekend thema', null, 400);
   }
 
   const contactgegevens =
@@ -377,7 +502,9 @@ export async function deleteThemaKanaalVoorkeur(
         .map(({ waarde }) =>
           stuurBevestigingsmail(notifyClient, 'themavoorkeurVerwijderdEmail', {
             emailAdres: waarde,
-            personalisation: { thema: themaId },
+            personalisation: {
+              thema: config.themaVoorkeur?.titels?.[themaId] ?? themaId,
+            },
           })
         )
     );
@@ -386,6 +513,8 @@ export async function deleteThemaKanaalVoorkeur(
   return apiSuccessResult(null);
 }
 
+// De volgende twee functies blijven beschikbaar voor eventueel hergebruik.
+// In de themamodus zijn beide zaakroutes uitgeschakeld.
 // Vervangt de voorkeur voor één zaak. Eerst het nieuwe adres aanmaken en dan pas de oude
 // verwijderen, zodat er nooit een moment is zonder zaakadres en een fout het oude adres laat staan.
 // Faalt het verwijderen van een oud adres, dan wordt het nieuwe adres weer verwijderd (terugdraaien).

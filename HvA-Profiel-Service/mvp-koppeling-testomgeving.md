@@ -1,5 +1,7 @@
 # MVP: koppeling met de testomgeving van OpenZaak, OpenKlant en NotifyNL
 
+> Het MVP hieronder beschrijft de eerdere, nu uitgeschakelde keuze per zaak. Sinds story 85 kiest de gebruiker één kanaal per thema.
+
 Dit document beschrijft hoe Mijn Amsterdam (de BFF) aan de testomgeving van NotifyNL is gekoppeld, met welke testgegevens dat is gedaan en hoe je het reproduceert. Zie [omc.md](omc.md) voor het besluit (OpenKlant uitbreiden) en het sequence diagram.
 
 ## Wat we aantonen

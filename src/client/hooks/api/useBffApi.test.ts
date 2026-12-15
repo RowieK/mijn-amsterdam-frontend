@@ -287,6 +287,26 @@ describe('sendJSONPostRequest', () => {
 });
 
 describe('sendFormPostRequest', () => {
+  it('preserves the HTTP status when the server rejects a form', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 409,
+        url: 'http://localhost/test',
+        json: async () => ({
+          status: 'ERROR',
+          message: 'Conflict',
+          content: null,
+        }),
+      })
+    );
+    expect(await sendFormPostRequest('http://localhost/test')).toMatchObject({
+      status: 'ERROR',
+      code: 409,
+    });
+  });
+
   it('should send form data and return success', async () => {
     const mockResponse = { status: 'OK', content: { foo: 'bar' } };
     vi.stubGlobal(

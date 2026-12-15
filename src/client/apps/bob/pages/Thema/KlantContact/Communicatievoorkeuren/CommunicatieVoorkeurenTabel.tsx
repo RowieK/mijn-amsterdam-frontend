@@ -2,6 +2,7 @@ import { Paragraph, Table } from '@amsterdam/design-system-react';
 
 import { CONTACTGEGEVENS_ANCHOR } from './CommunicatieVoorkeuren-config.ts';
 import {
+  formatZaakKanaal,
   getStandaardNotificatieKanalen,
   getZaakThemaNotificaties,
 } from './CommunicatieVoorkeuren-helpers.ts';
@@ -63,6 +64,8 @@ export function CommunicatieVoorkeurenTabel({
   zaakThemas = [],
 }: CommunicatieVoorkeurenTabelProps) {
   const isZaakVoorkeurActive = themaConfig.featureToggle.zaakvoorkeuren.active;
+  const isThemaVoorkeurActive =
+    themaConfig.featureToggle.themavoorkeuren.active;
   const standaardKanalen = getStandaardNotificatieKanalen(
     standaardContactgegevens
   );
@@ -114,18 +117,25 @@ export function CommunicatieVoorkeurenTabel({
           </Table.Cell>
         </Table.Row>
         {zaakThemas.map((thema) => {
-          // Kent de BFF voor dit thema geen themakeuze, dan gaat het alleen om de keuze per zaak.
-          const heeftThemaKeuze = themaKeuzeThemaIds.includes(thema.id);
-          const themaVoorkeur = heeftThemaKeuze
-            ? themaKanaalVoorkeuren.find(
+          const heeftThemaKeuze =
+            isThemaVoorkeurActive && themaKeuzeThemaIds.includes(thema.id);
+          const keuzes = heeftThemaKeuze
+            ? themaKanaalVoorkeuren.filter(
                 (voorkeur) => voorkeur.themaId === thema.id
               )
-            : undefined;
-          const { heeftStandaard, kanalen } = getZaakThemaNotificaties(
-            thema.zaken,
-            zaakKanaalVoorkeuren,
-            themaVoorkeur
-          );
+            : [];
+          const tegenstrijdig = keuzes.length > 1;
+          const themaVoorkeur = tegenstrijdig ? undefined : keuzes[0];
+          // In de themamodus raadplegen we geen individuele zaakvoorkeuren,
+          // ook niet als de gebruiker het thema terugzet op standaard.
+          const zaakNotificaties = isZaakVoorkeurActive
+            ? getZaakThemaNotificaties(thema.zaken, zaakKanaalVoorkeuren)
+            : null;
+          const notificatie = themaVoorkeur
+            ? formatZaakKanaal(themaVoorkeur.contactgegeven, { compact: true })
+            : tegenstrijdig
+              ? 'Kies uw voorkeur opnieuw'
+              : STANDAARD;
           return (
             <Table.Row key={thema.id}>
               <Table.Cell>
@@ -133,53 +143,54 @@ export function CommunicatieVoorkeurenTabel({
               </Table.Cell>
               <Table.Cell>{STANDAARD}</Table.Cell>
               <Table.Cell>
-                {[heeftStandaard && STANDAARD, ...kanalen]
-                  .filter(Boolean)
-                  .join(', ')}
-                {isZaakVoorkeurActive && (
+                {zaakNotificaties
+                  ? [
+                      zaakNotificaties.heeftStandaard && STANDAARD,
+                      ...zaakNotificaties.kanalen,
+                    ]
+                      .filter(Boolean)
+                      .join(', ')
+                  : notificatie}
+                {(heeftThemaKeuze || isZaakVoorkeurActive) && (
                   <span className={styles.Actions}>
                     <ModalAndButton
                       buttonLabel="wijzig"
                       buttonVariant="ma-link-like"
                       modal={{ title: `Notificaties voor ${thema.title}` }}
                     >
-                      {heeftThemaKeuze ? (
-                        <>
-                          <Paragraph className="ams-mb-m">
-                            Kies waar u notificaties over de voortgang van uw
-                            zaken wilt ontvangen: één keer voor het hele thema,
-                            of per zaak. Een keuze voor een zaak gaat voor op de
-                            keuze voor het thema.
-                          </Paragraph>
-                          <ThemaKanaalVoorkeur
-                            themaId={thema.id}
-                            themaTitel={thema.title}
-                            standaardContactgegevens={standaardContactgegevens}
-                            emailadressen={emailadressen}
-                            voorkeur={themaVoorkeur}
-                          />
-                        </>
-                      ) : (
+                      {heeftThemaKeuze && (
+                        <ThemaKanaalVoorkeur
+                          themaId={thema.id}
+                          themaTitel={thema.title}
+                          standaardContactgegevens={standaardContactgegevens}
+                          emailadressen={emailadressen}
+                          voorkeur={themaVoorkeur}
+                          tegenstrijdig={tegenstrijdig}
+                        />
+                      )}
+                      {isZaakVoorkeurActive && !heeftThemaKeuze && (
                         <Paragraph className="ams-mb-m">
                           Kies per zaak waar u notificaties over de voortgang
                           van uw zaak wilt ontvangen.
                         </Paragraph>
                       )}
-                      {thema.zaken.map((zaak) => (
-                        <ZaakKanaalVoorkeur
-                          key={zaak.zaakIdentificatie}
-                          zaakIdentificatie={zaak.zaakIdentificatie}
-                          omschrijving={zaak.omschrijving}
-                          standaardContactgegevens={standaardContactgegevens}
-                          emailadressen={emailadressen}
-                          themaVoorkeur={themaVoorkeur}
-                          voorkeur={zaakKanaalVoorkeuren.find(
-                            (voorkeur) =>
-                              voorkeur.zaakIdentificatie ===
-                              zaak.zaakIdentificatie
-                          )}
-                        />
-                      ))}
+                      {/* Individuele keuzes zijn beschikbaar via de aparte schakelaar voor zaakvoorkeuren. */}
+                      {isZaakVoorkeurActive &&
+                        thema.zaken.map((zaak) => (
+                          <ZaakKanaalVoorkeur
+                            key={zaak.zaakIdentificatie}
+                            zaakIdentificatie={zaak.zaakIdentificatie}
+                            omschrijving={zaak.omschrijving}
+                            standaardContactgegevens={standaardContactgegevens}
+                            emailadressen={emailadressen}
+                            themaVoorkeur={themaVoorkeur}
+                            voorkeur={zaakKanaalVoorkeuren.find(
+                              (voorkeur) =>
+                                voorkeur.zaakIdentificatie ===
+                                zaak.zaakIdentificatie
+                            )}
+                          />
+                        ))}
                     </ModalAndButton>
                   </span>
                 )}

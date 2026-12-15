@@ -43,7 +43,8 @@ function getKlok(start = Date.UTC(2026, 11, 10, 12, 0, 0)) {
 }
 
 function getCode(notifyClient: ReturnType<typeof getNotifyClient>, index = 0) {
-  return notifyClient.verstuurSms.mock.calls[index][1].personalisation.code;
+  return vi.mocked(notifyClient.verstuurSms).mock.calls[index][1]
+    .personalisation.code;
 }
 
 describe('maakVerificatieCode', () => {
@@ -160,7 +161,12 @@ describe('controleerCode', () => {
 
     await dienst.stuurCode(getAuth(), NUMMER);
 
-    return { dienst, klok, notifyClient, code: getCode(notifyClient) as string };
+    return {
+      dienst,
+      klok,
+      notifyClient,
+      code: getCode(notifyClient) as string,
+    };
   }
 
   test('accepteert de code uit de sms', async () => {
@@ -263,7 +269,8 @@ describe('verificatie per e-mail', () => {
     notifyClient: ReturnType<typeof getNotifyClient>,
     index = 0
   ) {
-    return notifyClient.verstuurEmail.mock.calls[index][1].personalisation.code;
+    return vi.mocked(notifyClient.verstuurEmail).mock.calls[index][1]
+      .personalisation.code;
   }
 
   test('verstuurt een e-mail met het sjabloon verificatieEmail en geen sms', async () => {
@@ -276,10 +283,13 @@ describe('verificatie per e-mail', () => {
     const response = await dienst.stuurCode(getAuth(), EMAIL, 'email');
 
     expect(response).toEqual({ status: 'OK', content: null });
-    expect(notifyClient.verstuurEmail).toHaveBeenCalledWith('verificatieEmail', {
-      emailAdres: EMAIL,
-      personalisation: { code: expect.stringMatching(/^\d{6}$/) },
-    });
+    expect(notifyClient.verstuurEmail).toHaveBeenCalledWith(
+      'verificatieEmail',
+      {
+        emailAdres: EMAIL,
+        personalisation: { code: expect.stringMatching(/^\d{6}$/) },
+      }
+    );
     expect(notifyClient.verstuurSms).not.toHaveBeenCalled();
   });
 
@@ -296,9 +306,9 @@ describe('verificatie per e-mail', () => {
     expect(
       dienst.controleerCode(getAuth(), 'mokum@example.org ', code)
     ).toEqual({ status: 'OK', content: { verified: true } });
-    expect(
-      dienst.controleerCode(getAuth(), 'ander@example.org', code)
-    ).toEqual({ status: 'OK', content: { verified: false } });
+    expect(dienst.controleerCode(getAuth(), 'ander@example.org', code)).toEqual(
+      { status: 'OK', content: { verified: false } }
+    );
   });
 
   test('geeft een foutresultaat en logt zonder adres of code als NotifyNL de e-mail weigert', async () => {

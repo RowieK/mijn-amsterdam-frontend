@@ -28,8 +28,7 @@ export type GemeenteKlantcontactConfig = {
   openKlant?: { url?: string; token?: string };
   // Nodig voor `zaakIsVanGebruiker`. Zonder Open Zaak weigert de controle altijd (fail closed).
   openZaak?: OpenZaakConfig;
-  // Voor de bevestigingsmail bij een zaakvoorkeur (story #79), met per gebeurtenis een eigen sjabloon (story #82).
-  // Zonder deze instelling wordt er geen mail verstuurd, ook niet als het gekozen kanaal Email is.
+  // Verificaties en bevestigingen per sms of e-mail gebruiken elk een eigen sjabloon.
   notifyNl?: NotifyConfig & { sjablonen: Sjablonen };
   // Voor de verificatie van een telefoonnummer: de BFF maakt de code zelf en verstuurt hem met NotifyNL (sjabloon
   // `verificatieSms`). `secret` is het geheim waarmee de code wordt berekend. Zonder notifyNl of geheim is er geen
@@ -45,7 +44,10 @@ export type GemeenteKlantcontactConfig = {
   themaVoorkeur?: {
     kanalen: ScopeKanaalConfig;
     scopes: Record<string, ContactGegevenScopeSource>;
+    titels?: Record<string, string>;
   };
+  // Bij OpenKlant komen de toegestane thema's per gebruiker uit de eigen OpenZaak-zaaktypen.
+  themaVoorkeurUitOpenZaak?: boolean;
 };
 
 export type CreateContactgegevenOptions = {
@@ -71,6 +73,17 @@ export type KlantcontactBackend = {
     contactgegevenWaarde: string,
     options?: CreateContactgegevenOptions
   ) => Promise<ApiResponse<ContactgegevenFrontend>>;
+  // OpenKlant kan de bestaande keuze rechtstreeks wijzigen. De profielservice
+  // gebruikt de eerdere werkwijze van aanmaken en daarna opruimen.
+  updateThemaContactgegeven?: (
+    authProfileAndToken: AuthProfileAndToken,
+    themaAdresId: string,
+    scope: ContactGegevenScopeSource,
+    kanaal: ZaakKanaal,
+    waarde: string,
+    // Alleen bij herstel van een onderbroken wissel met twee kanalen.
+    anderKanaalId?: string
+  ) => Promise<ApiResponse<ContactgegevenFrontend>>;
   deleteContactgegeven: (
     authProfileAndToken: AuthProfileAndToken,
     contactgegevenId: ContactgegevenSource['id']
@@ -83,9 +96,11 @@ export type KlantcontactBackend = {
     authProfileAndToken: AuthProfileAndToken,
     zaakIdentificatie: string
   ) => Promise<ApiResponse<boolean>>;
-  // De zaken waarvoor de klant een kanaal kan kiezen: de zaken waarvan de klant initiator is.
+  // Alleen zaken waarvan de klant initiator is. Standaard de open zaken. Bij statusupdates
+  // selecteren we de betreffende zaken, inclusief een eventuele afsluiting.
   fetchZaken: (
-    authProfileAndToken: AuthProfileAndToken
+    authProfileAndToken: AuthProfileAndToken,
+    gewijzigdeZaken?: ReadonlySet<string>
   ) => Promise<ApiResponse<ZaakVoorkeurZaakFrontend[]>>;
 };
 

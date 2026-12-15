@@ -1,15 +1,21 @@
 import type { GemeenteKlantcontactConfig } from './klantcontact-backend-types.ts';
 import { zaakIdentificatieAlsReferentie } from './klantcontact-helpers.ts';
+import type { ZaakVoorkeurZaakFrontend } from './klantcontact-profieldienst-types.ts';
+import { getOpenZaakThemaId } from './klantcontact-thema-voorkeur.ts';
 import { isEnabled } from '../../config/azure-appconfiguration.ts';
 import { getFromEnv } from '../../helpers/env.ts';
 import { logger } from '../../logging.ts';
 import { leesSjablonen } from '../notifynl/notifynl-sjablonen.ts';
 import { getOpenZaakConfig } from '../openzaak/openzaak-service-config.ts';
 
+const themavoorkeurenActief = isEnabled('KLANT_CONTACT.themavoorkeuren');
+
 export const featureToggle = {
   afspraken: isEnabled('KLANT_CONTACT.afspraken'),
   communicatievoorkeuren: isEnabled('KLANT_CONTACT.communicatievoorkeuren'),
-  zaakvoorkeuren: isEnabled('KLANT_CONTACT.zaakvoorkeuren'),
+  zaakvoorkeuren:
+    !themavoorkeurenActief && isEnabled('KLANT_CONTACT.zaakvoorkeuren'),
+  themavoorkeuren: themavoorkeurenActief,
 };
 
 export const KLANTCONTACT_BACKENDS = ['profielservice', 'openklant'] as const;
@@ -53,8 +59,7 @@ export const salesforceDataRequestConfig = {
   },
 };
 
-// Zonder sleutel versturen we geen mail (story #79). Met sleutel melden we bij het opstarten welke
-// sjablonen ontbreken of ongeldig zijn (story #82); die gebeurtenissen kunnen dan geen mail versturen.
+// Meld ontbrekende sjablonen bij het opstarten. Zonder sleutel slaan we verzending over.
 function getNotifyNlConfig() {
   const apiKey = getFromEnv('BFF_NOTIFYNL_API_KEY', false);
 
@@ -90,8 +95,38 @@ export function getAmsterdamKlantcontactConfig(): GemeenteKlantcontactConfig {
       referentie: zaakIdentificatieAlsReferentie,
       kanalen: ['Email', 'Telefoonnummer'],
     },
-    // Nog geen `themaVoorkeur`: de thema's in het scherm zijn de zaaktypen uit Open Zaak, en daar hoort (nog)
-    // geen dienst in de profielservice bij. Zonder deze instelling weigert de BFF elke themakeuze en toont de
-    // frontend er geen. Een thema krijgt een themakeuze zodra het hier met zijn dienst en kanalen staat.
+    themaVoorkeurUitOpenZaak: getKlantcontactBackendNaam() === 'openklant',
   };
+}
+
+// Alle versies van een zaaktype gebruiken dezelfde scope. Ook zgw:check toont
+// deze koppeling zodat een tester de referentie in OpenKlant kan controleren.
+export function getOpenZaakScope(identificatie: string) {
+  return { dienstverlenerNaam: 'openzaak', dienstNaam: identificatie };
+}
+
+export function getKlantcontactConfigVoorZaken(
+  config: GemeenteKlantcontactConfig,
+  zaken: ZaakVoorkeurZaakFrontend[]
+) {
+  const themaVoorkeur: Required<
+    NonNullable<GemeenteKlantcontactConfig['themaVoorkeur']>
+  > = {
+    kanalen: {},
+    scopes: {},
+    titels: {},
+  };
+
+  // Alleen zaaktypen uit de eigen zaken van de gebruiker krijgen een keuze.
+  for (const { zaaktype } of zaken) {
+    if (zaaktype?.identificatie) {
+      const themaId = getOpenZaakThemaId(zaaktype.identificatie);
+      themaVoorkeur.titels[themaId] ??=
+        zaaktype.omschrijving || zaaktype.identificatie;
+      themaVoorkeur.kanalen[themaId] = ['Email', 'Sms'];
+      themaVoorkeur.scopes[themaId] = getOpenZaakScope(zaaktype.identificatie);
+    }
+  }
+
+  return { ...config, themaVoorkeur };
 }

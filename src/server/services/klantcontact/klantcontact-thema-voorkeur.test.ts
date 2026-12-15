@@ -40,10 +40,10 @@ const themaVoorkeur: ThemaKanaalVoorkeurFrontend = {
 };
 
 describe('bepaalEffectieveVoorkeur', () => {
-  it('geeft de keuze voor de zaak voorrang boven de keuze voor het thema', () => {
+  it('geeft de themakeuze voorrang boven een oude zaakkeuze', () => {
     expect(bepaalEffectieveVoorkeur(zaakVoorkeur, themaVoorkeur)).toEqual({
-      niveau: 'zaak',
-      contactgegeven: zaakVoorkeur.contactgegeven,
+      niveau: 'thema',
+      contactgegeven: themaVoorkeur.contactgegeven,
     });
   });
 
@@ -54,7 +54,7 @@ describe('bepaalEffectieveVoorkeur', () => {
     });
   });
 
-  it('valt terug op de zaakkeuze als de keuze voor het thema is verwijderd', () => {
+  it('ondersteunt nog de oude modus met alleen een zaakkeuze', () => {
     expect(bepaalEffectieveVoorkeur(zaakVoorkeur, undefined)).toEqual({
       niveau: 'zaak',
       contactgegeven: zaakVoorkeur.contactgegeven,

@@ -19,11 +19,16 @@ import {
 import {
   getThemaId,
   getValidZaakReferentie,
+  heeftVoorkeurReferentie,
   isValidEmail,
-  isZaakContactgegeven,
 } from './klantcontact-helpers.ts';
 import { normalizeDutchMobileNumber } from './klantcontact-profieldienst.ts';
-import { apiErrorResult } from '../../../universal/helpers/api.ts';
+import { getKlantcontactConfigVoorZaken } from './klantcontact-service-config.ts';
+import {
+  apiErrorResult,
+  apiSuccessResult,
+} from '../../../universal/helpers/api.ts';
+import type { AuthProfileAndToken } from '../../auth/auth-types.ts';
 import {
   sendBadRequest,
   sendBadRequestInvalidInput,
@@ -80,7 +85,7 @@ export async function handleVerifyContactgegeven(
 }
 
 export async function handleFetchCommunicatievoorkeuren(
-  req: Request,
+  _req: Request,
   res: ResponseAuthenticated
 ) {
   const communicatievoorkeurenResponse = await fetchCommunicatievoorkeuren(
@@ -161,7 +166,7 @@ export async function handleCreateContactgegeven(
     const eigenAdressen = contactgegevens.content.filter(
       (contactgegeven) =>
         contactgegeven.type === type &&
-        !isZaakContactgegeven(contactgegeven) &&
+        !heeftVoorkeurReferentie(contactgegeven) &&
         !getThemaId(klantcontactConfig, contactgegeven)
     );
 
@@ -238,7 +243,12 @@ export async function handleDeleteContactgegeven(
     (contactgegeven) => contactgegeven.id === id
   );
 
-  if (!teVerwijderen) {
+  // De algemene verwijderroute mag de aparte voorkeurenroutes niet omzeilen.
+  if (
+    !teVerwijderen ||
+    heeftVoorkeurReferentie(teVerwijderen) ||
+    getThemaId(klantcontactConfig, teVerwijderen)
+  ) {
     return sendResponse(
       res,
       apiErrorResult(
@@ -335,7 +345,7 @@ export async function handleSetZaakKanaalVoorkeur(
   // Een zaakadres telt niet: de klant kiest uit zijn eigen, al geverifieerde adressen.
   const isGeverifieerdAdresVanKlant = contactgegevens.content.some(
     (contactgegeven) =>
-      !isZaakContactgegeven(contactgegeven) &&
+      !heeftVoorkeurReferentie(contactgegeven) &&
       contactgegeven.type === kanaal &&
       contactgegeven.waarde === value &&
       contactgegeven.isGeverifieerd
@@ -382,18 +392,23 @@ export async function handleDeleteZaakKanaalVoorkeur(
   return sendResponse(res, response);
 }
 
-function isThemaBekend(themaId: unknown): themaId is string {
-  const themaVoorkeur = klantcontactConfig.themaVoorkeur;
+async function getConfigVoorThemavoorkeur(
+  authProfileAndToken: AuthProfileAndToken
+) {
+  if (!klantcontactConfig.themaVoorkeurUitOpenZaak) {
+    return apiSuccessResult(klantcontactConfig);
+  }
 
-  return (
-    !!themaVoorkeur &&
-    typeof themaId === 'string' &&
-    Object.hasOwn(themaVoorkeur.scopes, themaId)
-  );
+  const zaken = await klantcontactBackend.fetchZaken(authProfileAndToken);
+
+  return zaken.status === 'OK'
+    ? apiSuccessResult(
+        getKlantcontactConfigVoorZaken(klantcontactConfig, zaken.content)
+      )
+    : zaken;
 }
 
-// Zet de voorkeur voor alle zaken van een thema. Net als bij een zaak mag alleen een geverifieerd adres van
-// de klant zelf gekozen worden. Er is geen controle op de zaak nodig: het raakt alleen het eigen profiel.
+// Koppel een geverifieerd e-mailadres of mobiel nummer aan een thema uit de eigen zaken van de klant.
 // Contactgegevens (value) komen niet in foutmeldingen of logs.
 export async function handleSetThemaKanaalVoorkeur(
   req: Request,
@@ -401,11 +416,14 @@ export async function handleSetThemaKanaalVoorkeur(
 ) {
   const { themaId, kanaal, value } = req.body ?? {};
 
-  if (!isThemaBekend(themaId)) {
+  if (typeof themaId !== 'string' || !themaId) {
     return sendBadRequest(res, 'themaId is not supported');
   }
 
-  if (!klantcontactConfig.zaakVoorkeur.kanalen.includes(kanaal)) {
+  if (
+    kanaal !== ContactgegevenTypes.Email &&
+    kanaal !== ContactgegevenTypes.Telefoonnummer
+  ) {
     return sendBadRequest(res, 'kanaal is not supported for a themavoorkeur');
   }
 
@@ -413,38 +431,17 @@ export async function handleSetThemaKanaalVoorkeur(
     return sendBadRequest(res, 'value is required');
   }
 
-  const contactgegevens = await klantcontactBackend.fetchContactgegevens(
-    res.locals.authProfileAndToken
-  );
+  const { authProfileAndToken } = res.locals;
+  const themaConfig = await getConfigVoorThemavoorkeur(authProfileAndToken);
 
-  if (contactgegevens.status !== 'OK') {
-    return sendInternalServerError(
-      res,
-      'Ophalen van de contactgegevens mislukt'
-    );
-  }
-
-  // Een zaakadres of themaadres telt niet: de klant kiest uit zijn eigen, al geverifieerde standaardadressen.
-  const isGeverifieerdAdresVanKlant = contactgegevens.content.some(
-    (contactgegeven) =>
-      !isZaakContactgegeven(contactgegeven) &&
-      !getThemaId(klantcontactConfig, contactgegeven) &&
-      contactgegeven.type === kanaal &&
-      contactgegeven.waarde === value &&
-      contactgegeven.isGeverifieerd
-  );
-
-  if (!isGeverifieerdAdresVanKlant) {
-    return sendBadRequest(
-      res,
-      'Only a verified contactgegeven of the user can be chosen'
-    );
+  if (themaConfig.status !== 'OK') {
+    return sendServiceUnavailable(res, 'Ophalen van de thema’s mislukt');
   }
 
   const response = await setThemaKanaalVoorkeur(
-    res.locals.authProfileAndToken,
+    authProfileAndToken,
     klantcontactBackend,
-    klantcontactConfig,
+    themaConfig.content,
     { themaId, kanaal, value },
     notifyClient
   );
@@ -452,21 +449,28 @@ export async function handleSetThemaKanaalVoorkeur(
   return sendResponse(res, response);
 }
 
-// Verwijdert de voorkeur voor alle zaken van een thema. Een keuze voor één zaak blijft staan.
+// Verwijdert de themavoorkeur voor de ingelogde klant.
 export async function handleDeleteThemaKanaalVoorkeur(
   req: Request,
   res: ResponseAuthenticated
 ) {
   const { themaId } = req.body ?? {};
 
-  if (!isThemaBekend(themaId)) {
+  if (typeof themaId !== 'string' || !themaId) {
     return sendBadRequest(res, 'themaId is not supported');
   }
 
+  const { authProfileAndToken } = res.locals;
+  const themaConfig = await getConfigVoorThemavoorkeur(authProfileAndToken);
+
+  if (themaConfig.status !== 'OK') {
+    return sendServiceUnavailable(res, 'Ophalen van de thema’s mislukt');
+  }
+
   const response = await deleteThemaKanaalVoorkeur(
-    res.locals.authProfileAndToken,
+    authProfileAndToken,
     klantcontactBackend,
-    klantcontactConfig,
+    themaConfig.content,
     themaId,
     notifyClient
   );

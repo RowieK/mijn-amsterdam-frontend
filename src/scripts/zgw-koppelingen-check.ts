@@ -39,10 +39,12 @@ import {
   requestAllPages,
 } from '../server/helpers/zgw-api-helpers.ts';
 import type { GemeenteKlantcontactConfig } from '../server/services/klantcontact/klantcontact-backend-types.ts';
+import { getThemaReferentie } from '../server/services/klantcontact/klantcontact-helpers.ts';
 import { createOpenKlantBackend } from '../server/services/klantcontact/klantcontact-openklant.ts';
 import {
   getAmsterdamKlantcontactConfig,
   getKlantcontactBackendNaam,
+  getOpenZaakScope,
 } from '../server/services/klantcontact/klantcontact-service-config.ts';
 import {
   fetchAbonnementen,
@@ -374,6 +376,9 @@ async function checkZakenVanGebruiker(
   themas.forEach(({ naam, zaken: zakenVanThema }, identificatie) => {
     regel(
       `       - thema "${naam}" (zaaktype ${identificatie}): ${zakenVanThema.length} zaken`
+    );
+    regel(
+      `         Verwachte themareferentie: ${getThemaReferentie(getOpenZaakScope(identificatie))}`
     );
     zakenVanThema.forEach((zaak) => regel(`           ${zaak}`));
   });
