@@ -302,13 +302,18 @@ async function createContactgegeven(
     );
   }
 
-  const geverifieerdAdres = getDigitaleAdressen(partij.content).find(
-    (digitaalAdres) =>
-      digitaalAdres.soortDigitaalAdres === soortDigitaalAdres &&
-      !!digitaalAdres.verificatieDatum &&
-      (digitaalAdres.adres === adres.content ||
-        digitaalAdres.adres === contactgegevenWaarde)
-  );
+  // Een zaak- of themakeuze (isDefault: false) kiest een adres dat al gevalideerd is en erft die datum. Bij het
+  // instellen, wijzigen of opnieuw valideren van een standaardadres (isDefault) erft het adres niets en vraagt de
+  // BFF altijd een nieuwe code, ook als hetzelfde adres al gevalideerd is.
+  const geverifieerdAdres = isDefault
+    ? undefined
+    : getDigitaleAdressen(partij.content).find(
+        (digitaalAdres) =>
+          digitaalAdres.soortDigitaalAdres === soortDigitaalAdres &&
+          !!digitaalAdres.verificatieDatum &&
+          (digitaalAdres.adres === adres.content ||
+            digitaalAdres.adres === contactgegevenWaarde)
+      );
 
   // Een adres dat nog niet geverifieerd is krijgt eerst een code (sms of e-mail). Lukt dat niet, of is
   // verificatie niet geconfigureerd, dan wordt er geen adres aangemaakt.

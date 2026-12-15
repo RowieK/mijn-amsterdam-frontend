@@ -783,7 +783,7 @@ describe('klantcontact-openklant', () => {
       expect(createMock.pendingMocks()).toHaveLength(1); // niet aangeroepen
     });
 
-    test('stuurt geen sms voor een nummer dat al geverifieerd is', async () => {
+    test('stuurt geen sms voor een zaak- of themakeuze met een nummer dat al geverifieerd is', async () => {
       const notifyClient = getNotifyClient();
       mockPartijen([
         partij([
@@ -798,10 +798,34 @@ describe('klantcontact-openklant', () => {
       await getBackendMetVerificatie(notifyClient).createContactgegeven(
         authProfileAndToken,
         'Telefoonnummer',
-        NUMMER_INVOER
+        NUMMER_INVOER,
+        { referentie: 'ZAAK-2026-0000000171', isDefault: false }
       );
 
       expect(notifyClient.verstuurSms).not.toHaveBeenCalled();
+    });
+
+    test('stuurt bij opnieuw valideren van een gevalideerd standaardnummer wel een sms en erft de datum niet', async () => {
+      const notifyClient = getNotifyClient();
+      mockPartijen([
+        partij([
+          digitaalAdres({
+            adres: NUMMER,
+            soortDigitaalAdres: 'telefoonnummer',
+          }),
+        ]),
+      ]);
+      let body: unknown;
+      mockCreateOnbevestigd((requestBody) => (body = requestBody));
+
+      await getBackendMetVerificatie(notifyClient).createContactgegeven(
+        authProfileAndToken,
+        'Telefoonnummer',
+        NUMMER_INVOER
+      );
+
+      expect(notifyClient.verstuurSms).toHaveBeenCalledTimes(1);
+      expect(body).not.toHaveProperty('verificatieDatum');
     });
 
     test('stuurt een e-mail en geen sms voor een e-mailadres', async () => {
@@ -982,6 +1006,27 @@ describe('klantcontact-openklant', () => {
       expect(body).toEqual({
         verificatieDatum: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       });
+    });
+
+    test('stuurt bij opnieuw valideren van een gevalideerd standaardadres wel een code en erft de datum niet', async () => {
+      const notifyClient = getNotifyClient();
+      mockPartijen([partij([digitaalAdres()])]);
+      let body: unknown;
+      remoteApi
+        .post(`${BASE_PATH}/digitaleadressen`, (requestBody) => {
+          body = requestBody;
+          return true;
+        })
+        .reply(201, onbevestigdEmailadres());
+
+      await getBackendMetVerificatie(notifyClient).createContactgegeven(
+        authProfileAndToken,
+        'Email',
+        EMAIL
+      );
+
+      expect(notifyClient.verstuurEmail).toHaveBeenCalledTimes(1);
+      expect(body).not.toHaveProperty('verificatieDatum');
     });
 
     test('geeft verified false en past niets aan bij een onjuiste code', async () => {
